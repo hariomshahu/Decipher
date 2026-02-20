@@ -1,0 +1,40 @@
+name: Deploy to Dev (EC2)
+
+on:
+  push:
+    branches: [dev]
+
+jobs:
+  deploy:
+    name: Deploy to Dev EC2
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.DEV_EC2_HOST }}
+          username: ec2-user
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script_stop: true
+          command_timeout: 10m
+          script: |
+            cd /home/ec2-user
+
+            echo "Pulling latest dev branch..."
+            git pull origin dev
+
+            echo "Building and starting containers..."
+            docker compose build
+            docker compose up -d
+
+            echo "Waiting for health check..."
+            sleep 15
+
+            if curl -sf http://localhost/health > /dev/null; then
+              echo "Deployment successful - health check passed"
+            else
+              echo "WARNING: Health check failed"
+              docker compose logs --tail=50
+              exit 1
+            fi

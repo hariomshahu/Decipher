@@ -1,0 +1,55 @@
+# ============================================================================
+# USAID RAG System - Environment Configuration Template
+# ============================================================================
+# Copy this content to your .env file and fill in your actual values
+# 
+# Usage: cp env_template.txt .env
+#        nano .env  # Edit with your values
+# ============================================================================
+
+# ----------------------------------------------------------------------------
+# AWS S3 Configuration
+# ----------------------------------------------------------------------------
+S3_BUCKET=your-bucket-name
+S3_PREFIX=documents/
+S3_METADATA_PREFIX=metadata/
+AWS_REGION=us-east-1
+
+# ----------------------------------------------------------------------------
+# API Keys
+# ----------------------------------------------------------------------------
+# Get Groq API key from: https://console.groq.com/keys
+GROQ_API_KEY=your-groq-api-key-here
+
+# Get Pinecone API key from: https://app.pinecone.io/
+PINECONE_API_KEY=your-pinecone-api-key-here
+
+# ----------------------------------------------------------------------------
+# Model Configuration
+# ----------------------------------------------------------------------------
+GROQ_MODEL=llama-3.3-70b-versatile
+
+# ----------------------------------------------------------------------------
+# Pinecone Index Names
+# ----------------------------------------------------------------------------
+METADATA_INDEX_NAME=usaid-metadata
+DENSE_INDEX_NAME=usaid-dense
+SPARSE_INDEX_NAME=usaid-sparse
+
+# ----------------------------------------------------------------------------
+# Processing Configuration
+# ----------------------------------------------------------------------------
+MAX_FILES_TO_PROCESS=0
+SUPPORTED_EXTENSIONS=.txt,.pdf,.md
+
+# ============================================================================
+# GETTING STARTED
+# ============================================================================
+# 1. cp env_template.txt .env
+# 2. nano .env  # Fill in your values
+# 3. python quickstart.py
+# ============================================================================
+
+
+
+
