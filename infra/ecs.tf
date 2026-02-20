@@ -62,7 +62,7 @@ resource "aws_ecs_task_definition" "app" {
         { name = "ANALYSIS_INDEX_NAME", value = "document-analysis" },
         { name = "ANALYSIS_INDEX_HOST", value = "https://document-analysis-ycflunf.svc.aped-4627-b74a.pinecone.io" },
         { name = "GROQ_MODEL", value = "llama-3.3-70b-versatile" },
-        { name = "NOVA_MODEL_ID", value = "eu.amazon.nova-pro-v1:0" },
+        { name = "NOVA_MODEL_ID", value = "us.amazon.nova-pro-v1:0" },
         { name = "CONTEXTUAL_RETRIEVAL_ENABLED", value = "true" },
         { name = "CONTEXTUAL_ENABLE_CACHING", value = "true" },
         { name = "MAX_FILES_TO_PROCESS", value = "0" },
