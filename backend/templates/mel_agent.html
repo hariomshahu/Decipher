@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MEL Agent - Monitoring, Evaluation & Learning Plan Generator</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #2d3748 0%, #4a5568 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: #333;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        .header {
+            background: white;
+            border-radius: 12px;
+            padding: 40px;
+            margin-bottom: 30px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+            text-align: center;
+        }
+
+        h1 {
+            color: #2d3748;
+            margin-bottom: 10px;
+            font-size: 36px;
+            font-weight: 700;
+        }
+
+        .subtitle {
+            color: #718096;
+            font-size: 18px;
+            margin-top: 10px;
+        }
+
+        .main-content {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+        }
+
+        @media (max-width: 1200px) {
+            .main-content {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .input-section, .output-section {
+            background: white;
+            border-radius: 12px;
+            padding: 30px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+        }
+
+        .section-title {
+            color: #2d3748;
+            font-size: 24px;
+            margin-bottom: 20px;
+            padding-bottom: 10px;
+            border-bottom: 3px solid #667eea;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+            color: #4a5568;
+            font-size: 14px;
+        }
+
+        input[type="text"],
+        input[type="number"],
+        textarea,
+        select {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e2e8f0;
+            border-radius: 8px;
+            font-size: 14px;
+            transition: all 0.3s;
+            font-family: inherit;
+        }
+
+        input[type="text"]:focus,
+        input[type="number"]:focus,
+        textarea:focus,
+        select:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        textarea {
+            resize: vertical;
+            min-height: 100px;
+        }
+
+        .array-input {
+            margin-bottom: 10px;
+        }
+
+        .array-input-group {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+
+        .array-input-group input {
+            flex: 1;
+        }
+
+        .btn-remove {
+            background: #e53e3e;
+            color: white;
+            border: none;
+            padding: 10px 15px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.3s;
+        }
+
+        .btn-remove:hover {
+            background: #c53030;
+        }
+
+        .btn-add {
+            background: #48bb78;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            transition: background 0.3s;
+            margin-top: 10px;
+        }
+
+        .btn-add:hover {
+            background: #38a169;
+        }
+
+        .generate-btn {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 16px 40px;
+            border-radius: 8px;
+            font-size: 18px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            width: 100%;
+            margin-top: 20px;
+        }
+
+        .generate-btn:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.3);
+        }
+
+        .generate-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            display: none;
+        }
+
+        .loading.active {
+            display: block;
+        }
+
+        .spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #667eea;
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 20px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .output-content {
+            display: none;
+        }
+
+        .output-content.active {
+            display: block;
+        }
+
+        .mel-plan-viewer {
+            background: #f7fafc;
+            border-radius: 8px;
+            padding: 20px;
+            max-height: 600px;
+            overflow-y: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            line-height: 1.6;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+
+        .action-buttons {
+            display: flex;
+            gap: 15px;
+            margin-top: 20px;
+        }
+
+        .btn-download,
+        .btn-view-json {
+            flex: 1;
+            padding: 12px 20px;
+            border: none;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .btn-download {
+            background: #48bb78;
+            color: white;
+        }
+
+        .btn-download:hover {
+            background: #38a169;
+            transform: translateY(-2px);
+        }
+
+        .btn-view-json {
+            background: #4299e1;
+            color: white;
+        }
+
+        .btn-view-json:hover {
+            background: #3182ce;
+            transform: translateY(-2px);
+        }
+
+        .json-viewer {
+            display: none;
+            background: #2d3748;
+            color: #e2e8f0;
+            border-radius: 8px;
+            padding: 20px;
+            max-height: 600px;
+            overflow-y: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            line-height: 1.6;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            margin-top: 20px;
+        }
+
+        .json-viewer.active {
+            display: block;
+        }
+
+        .alert {
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            display: none;
+        }
+
+        .alert.active {
+            display: block;
+        }
+
+        .alert-error {
+            background: #fed7d7;
+            color: #c53030;
+            border-left: 4px solid #e53e3e;
+        }
+
+        .alert-success {
+            background: #c6f6d5;
+            color: #22543d;
+            border-left: 4px solid #48bb78;
+        }
+
+        .info-box {
+            background: #bee3f8;
+            border-left: 4px solid #4299e1;
+            padding: 15px;
+            border-radius: 6px;
+            margin-bottom: 20px;
+            color: #2c5282;
+        }
+
+        .info-box strong {
+            display: block;
+            margin-bottom: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>📊 MEL Agent</h1>
+            <p class="subtitle">AI-Powered Monitoring, Evaluation & Learning Plan Generator</p>
+            <p style="color: #718096; margin-top: 10px; font-size: 14px;">
+                Generate comprehensive MEL plans following USAID, UN, and World Bank standards
+            </p>
+        </div>
+
+        <div class="main-content">
+            <div class="input-section">
+                <h2 class="section-title">Program Information</h2>
+                
+                <div class="alert alert-error" id="errorAlert"></div>
+                <div class="alert alert-success" id="successAlert"></div>
+                
+                <div class="info-box">
+                    <strong>💡 Tip:</strong>
+                    Fill in as much information as possible. The more details you provide, the more comprehensive your MEL plan will be.
+                </div>
+
+                <form id="melForm">
+                    <div class="form-group">
+                        <label for="program_name">Program Name *</label>
+                        <input type="text" id="program_name" name="program_name" required 
+                               placeholder="e.g., Rural Health Improvement Initiative">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="description">Program Description *</label>
+                        <textarea id="description" name="description" required rows="4"
+                                  placeholder="Describe your program, its goals, and context..."></textarea>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="objectives">Program Objectives</label>
+                        <div id="objectivesContainer">
+                            <div class="array-input-group">
+                                <input type="text" class="objective-input" placeholder="Enter an objective">
+                            </div>
+                        </div>
+                        <button type="button" class="btn-add" onclick="addObjective()">+ Add Objective</button>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="duration">Program Duration</label>
+                        <input type="text" id="duration" name="duration" 
+                               placeholder="e.g., 3 years (2024-2027)">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="location">Program Location</label>
+                        <input type="text" id="location" name="location" 
+                               placeholder="e.g., Kenya, Tanzania, Uganda">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="target_beneficiaries">Target Beneficiaries</label>
+                        <textarea id="target_beneficiaries" name="target_beneficiaries" rows="3"
+                                  placeholder="Describe who will benefit from this program..."></textarea>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="budget">Budget (Optional)</label>
+                        <input type="text" id="budget" name="budget" 
+                               placeholder="e.g., $2.5 million USD">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="sectors">Sectors</label>
+                        <div id="sectorsContainer">
+                            <div class="array-input-group">
+                                <input type="text" class="sector-input" placeholder="e.g., Health, Education">
+                            </div>
+                        </div>
+                        <button type="button" class="btn-add" onclick="addSector()">+ Add Sector</button>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="organizations">Implementing Organizations</label>
+                        <div id="organizationsContainer">
+                            <div class="array-input-group">
+                                <input type="text" class="organization-input" placeholder="Organization name">
+                            </div>
+                        </div>
+                        <button type="button" class="btn-add" onclick="addOrganization()">+ Add Organization</button>
+                    </div>
+
+                    <button type="submit" class="generate-btn" id="generateBtn">
+                        🚀 Generate MEL Plan
+                    </button>
+
+                    <div class="loading" id="loadingIndicator">
+                        <div class="spinner"></div>
+                        <p style="color: #718096; margin-top: 10px;">
+                            Generating your comprehensive MEL plan... This may take 30-60 seconds.
+                        </p>
+                    </div>
+                </form>
+            </div>
+
+            <div class="output-section">
+                <h2 class="section-title">Generated MEL Plan</h2>
+                
+                <div class="output-content" id="outputContent">
+                    <div class="mel-plan-viewer" id="melPlanViewer"></div>
+                    
+                    <div class="action-buttons">
+                        <button class="btn-download" onclick="downloadPlan()">📥 Download as Text</button>
+                        <button class="btn-view-json" onclick="toggleJsonViewer()">📋 View JSON</button>
+                    </div>
+                    
+                    <div class="json-viewer" id="jsonViewer"></div>
+                </div>
+
+                <div id="placeholderOutput" style="text-align: center; padding: 60px 20px; color: #a0aec0;">
+                    <div style="font-size: 64px; margin-bottom: 20px;">📋</div>
+                    <p style="font-size: 18px; margin-bottom: 10px;">Your MEL plan will appear here</p>
+                    <p style="font-size: 14px;">Fill in the form and click "Generate MEL Plan" to get started</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentMelPlan = null;
+
+        // Add array inputs
+        function addObjective() {
+            const container = document.getElementById('objectivesContainer');
+            const div = document.createElement('div');
+            div.className = 'array-input-group';
+            div.innerHTML = `
+                <input type="text" class="objective-input" placeholder="Enter an objective">
+                <button type="button" class="btn-remove" onclick="this.parentElement.remove()">Remove</button>
+            `;
+            container.appendChild(div);
+        }
+
+        function addSector() {
+            const container = document.getElementById('sectorsContainer');
+            const div = document.createElement('div');
+            div.className = 'array-input-group';
+            div.innerHTML = `
+                <input type="text" class="sector-input" placeholder="e.g., Health, Education">
+                <button type="button" class="btn-remove" onclick="this.parentElement.remove()">Remove</button>
+            `;
+            container.appendChild(div);
+        }
+
+        function addOrganization() {
+            const container = document.getElementById('organizationsContainer');
+            const div = document.createElement('div');
+            div.className = 'array-input-group';
+            div.innerHTML = `
+                <input type="text" class="organization-input" placeholder="Organization name">
+                <button type="button" class="btn-remove" onclick="this.parentElement.remove()">Remove</button>
+            `;
+            container.appendChild(div);
+        }
+
+        // Collect form data
+        function collectFormData() {
+            const objectives = Array.from(document.querySelectorAll('.objective-input'))
+                .map(inp => inp.value.trim())
+                .filter(val => val);
+            
+            const sectors = Array.from(document.querySelectorAll('.sector-input'))
+                .map(inp => inp.value.trim())
+                .filter(val => val);
+            
+            const organizations = Array.from(document.querySelectorAll('.organization-input'))
+                .map(inp => inp.value.trim())
+                .filter(val => val);
+
+            return {
+                program_name: document.getElementById('program_name').value.trim(),
+                description: document.getElementById('description').value.trim(),
+                objectives: objectives,
+                duration: document.getElementById('duration').value.trim(),
+                location: document.getElementById('location').value.trim(),
+                target_beneficiaries: document.getElementById('target_beneficiaries').value.trim(),
+                budget: document.getElementById('budget').value.trim(),
+                sectors: sectors,
+                organizations: organizations
+            };
+        }
+
+        // Show/hide alerts
+        function showAlert(type, message) {
+            const alert = document.getElementById(type === 'error' ? 'errorAlert' : 'successAlert');
+            alert.textContent = message;
+            alert.classList.add('active');
+            setTimeout(() => {
+                alert.classList.remove('active');
+            }, 5000);
+        }
+
+        // Form submission
+        document.getElementById('melForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const formData = collectFormData();
+            
+            if (!formData.program_name || !formData.description) {
+                showAlert('error', 'Please fill in Program Name and Description (required fields)');
+                return;
+            }
+
+            // Show loading
+            document.getElementById('loadingIndicator').classList.add('active');
+            document.getElementById('generateBtn').disabled = true;
+            document.getElementById('outputContent').classList.remove('active');
+            document.getElementById('placeholderOutput').style.display = 'block';
+
+            try {
+                const response = await fetch('/api/mel/generate', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(formData)
+                });
+
+                const data = await response.json();
+
+                if (!response.ok || !data.success) {
+                    throw new Error(data.error || 'Failed to generate MEL plan');
+                }
+
+                // Store the MEL plan
+                currentMelPlan = data.mel_plan;
+
+                // Display formatted text
+                document.getElementById('melPlanViewer').textContent = data.formatted_text;
+                document.getElementById('jsonViewer').textContent = JSON.stringify(data.mel_plan, null, 2);
+                
+                // Show output
+                document.getElementById('placeholderOutput').style.display = 'none';
+                document.getElementById('outputContent').classList.add('active');
+                
+                showAlert('success', 'MEL plan generated successfully!');
+                
+            } catch (error) {
+                console.error('Error:', error);
+                showAlert('error', `Error: ${error.message}`);
+            } finally {
+                document.getElementById('loadingIndicator').classList.remove('active');
+                document.getElementById('generateBtn').disabled = false;
+            }
+        });
+
+        // Download plan
+        function downloadPlan() {
+            if (!currentMelPlan) {
+                showAlert('error', 'No MEL plan available to download');
+                return;
+            }
+
+            const formattedText = document.getElementById('melPlanViewer').textContent;
+            const programName = currentMelPlan.program_overview?.program_name || 'MEL_Plan';
+            const sanitizedName = programName.replace(/[^a-z0-9]/gi, '_').toLowerCase();
+            const filename = `${sanitizedName}_mel_plan_${new Date().toISOString().split('T')[0]}.txt`;
+            
+            const blob = new Blob([formattedText], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        // Toggle JSON viewer
+        function toggleJsonViewer() {
+            const viewer = document.getElementById('jsonViewer');
+            viewer.classList.toggle('active');
+        }
+    </script>
+</body>
+</html>
+
+
+
+
+

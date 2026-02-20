@@ -1,0 +1,9 @@
+aws_region       = "eu-north-1"
+app_name         = "decipher"
+environment      = "prod"
+container_port   = 80
+cpu              = 1024    # 1 vCPU
+memory           = 2048    # 2 GB
+desired_count    = 1
+docker_image_tag = "latest"
+health_check_path = "/health"

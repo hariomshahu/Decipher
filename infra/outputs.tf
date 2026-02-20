@@ -1,0 +1,29 @@
+output "alb_dns_name" {
+  description = "ALB DNS name -- use as CNAME target in Cloudflare for app.domain.com"
+  value       = aws_lb.app.dns_name
+}
+
+output "ecr_repository_url" {
+  description = "ECR repository URL -- used by CI/CD to push Docker images"
+  value       = aws_ecr_repository.app.repository_url
+}
+
+output "ecs_cluster_name" {
+  description = "ECS cluster name -- used by CI/CD to update service"
+  value       = aws_ecs_cluster.main.name
+}
+
+output "ecs_service_name" {
+  description = "ECS service name -- used by CI/CD to force new deployment"
+  value       = aws_ecs_service.app.name
+}
+
+output "secrets_manager_arn" {
+  description = "Secrets Manager ARN -- populate with: aws secretsmanager put-secret-value"
+  value       = aws_secretsmanager_secret.app_env.arn
+}
+
+output "cloudwatch_log_group" {
+  description = "CloudWatch log group for container logs"
+  value       = aws_cloudwatch_log_group.app.name
+}

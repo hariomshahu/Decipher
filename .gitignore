@@ -1,0 +1,121 @@
+# ==================================
+# IDE / Editor
+# ==================================
+.cursor/
+.claude/
+.vscode/
+.vscode-server/
+.cursor-server/
+.idea/
+*.swp
+*.swo
+*~
+
+# ==================================
+# OS / Shell
+# ==================================
+.DS_Store
+Thumbs.db
+.bash_history
+.bash_logout
+.bash_profile
+.bashrc
+.profile
+.gitconfig
+.ssh/
+
+# ==================================
+# AWS
+# ==================================
+.aws/
+
+# ==================================
+# Secrets / Environment
+# ==================================
+.env
+*.env
+!.env.example
+!env.example.txt
+!env_template.txt
+backend/.env
+frontend/.env
+frontend/.env.production
+frontend/.env.local
+
+# ==================================
+# Python
+# ==================================
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+*.egg
+
+# ==================================
+# Node.js
+# ==================================
+node_modules/
+frontend/dist/
+frontend/node_modules/
+.npm/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ==================================
+# Logs
+# ==================================
+*.log
+logs/
+backend/access.log
+backend/app.log
+backend/backend.log
+
+# ==================================
+# Caches
+# ==================================
+.cache/
+.local/
+.config/
+.npm/
+
+# ==================================
+# Terraform
+# ==================================
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfstate.*.backup
+terraform.tfvars
+.terraform.lock.hcl
+
+# ==================================
+# Docker
+# ==================================
+docker-compose.override.yml
+
+# ==================================
+# Backend data / output files
+# ==================================
+backend/nohup.out
+backend/far_chunks*.json
+backend/far_scraped*.json
+backend/far_test.json
+backend/far_part2_test.json
+backend/checkpoints/
+backend/mel_comparison_*
+backend/quick_test_results_*
+backend/simple_taxonomy_mappings.json
+backend/taxonomy_mappings.json
+
+# ==================================
+# Misc
+# ==================================
+*.bak
+*.tmp
+*.temp
+nohup.out
