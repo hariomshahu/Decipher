@@ -46,7 +46,7 @@ def extract_narratives_node(state: EvidenceGraphState, bedrock_runtime) -> Dict[
     Returns:
         State updates with extracted narratives
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     source_docs = state['source_documents']
     existing_feedback = state.get('extraction_feedback', {})
@@ -329,7 +329,7 @@ def consolidate_narratives_node(state: EvidenceGraphState, bedrock_runtime) -> D
     Returns:
         State updates with consolidated narratives
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     narratives = state['narratives']
     config = state['config']
@@ -444,7 +444,7 @@ def enrich_narratives_node(state: EvidenceGraphState, bedrock_runtime) -> Dict[s
     Returns:
         State updates with enriched narratives
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     TITAN_EMBED_MODEL = "amazon.titan-embed-text-v2:0"
     
     narratives = state['narratives']

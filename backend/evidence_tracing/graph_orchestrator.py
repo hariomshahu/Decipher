@@ -224,7 +224,7 @@ class EvidenceTracingOrchestrator:
     
     def _synthesize_node(self, state: EvidenceGraphState) -> Dict[str, Any]:
         """Final synthesis node."""
-        NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+        NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
         
         narratives = state['narratives']
         traces = state['traces']

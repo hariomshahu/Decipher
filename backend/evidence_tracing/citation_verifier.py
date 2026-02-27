@@ -56,7 +56,7 @@ class CitationVerifier:
             bedrock_runtime: Optional Boto3 Bedrock client for semantic verification
         """
         self.bedrock = bedrock_runtime
-        self.NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+        self.NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     def verify_quote(
         self,

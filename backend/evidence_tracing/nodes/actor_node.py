@@ -70,7 +70,7 @@ def extract_actors_node(
     Returns:
         State updates with actor candidates
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     source_docs = state['source_documents']
     target_docs = state['target_documents']
@@ -176,7 +176,7 @@ def validate_actors_node(
     Returns:
         State updates with validated actors
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     candidates = state['actor_candidates']
     config = state['config']
@@ -338,7 +338,7 @@ def generate_actor_feedback_node(state: EvidenceGraphState, bedrock_runtime) -> 
     Returns:
         State updates with actor feedback
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     quality_metrics = state['quality_metrics']
     actor_candidates = state['actor_candidates']
@@ -408,7 +408,7 @@ def build_actor_network_node(state: EvidenceGraphState, bedrock_runtime) -> Dict
     Returns:
         State updates with actor network
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     validated_actors = state['validated_actors']
     source_docs = state['source_documents']

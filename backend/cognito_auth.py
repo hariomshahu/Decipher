@@ -30,8 +30,9 @@ AWS_REGION = os.environ.get('AWS_REGION', 'eu-north-1')
 COGNITO_USER_POOL_ID = os.environ.get('COGNITO_USER_POOL_ID', 'eu-north-1_ke6PRRqAv')
 COGNITO_CLIENT_ID = os.environ.get('COGNITO_CLIENT_ID', '719teq1lf9015behmc0gr06nms')
 
-# JWKS URL for Cognito User Pool
-JWKS_URL = f'https://cognito-idp.{AWS_REGION}.amazonaws.com/{COGNITO_USER_POOL_ID}/.well-known/jwks.json'
+COGNITO_REGION = COGNITO_USER_POOL_ID.split('_')[0] if '_' in COGNITO_USER_POOL_ID else AWS_REGION
+
+JWKS_URL = f'https://cognito-idp.{COGNITO_REGION}.amazonaws.com/{COGNITO_USER_POOL_ID}/.well-known/jwks.json'
 
 # Cache for JWKS keys
 _jwks_cache: Dict[str, Any] = {}
@@ -162,7 +163,7 @@ def verify_cognito_token(token: str) -> Tuple[bool, Optional[Dict[str, Any]], Op
             return False, None, "Token was not issued for this application"
         
         # Verify issuer
-        expected_issuer = f'https://cognito-idp.{AWS_REGION}.amazonaws.com/{COGNITO_USER_POOL_ID}'
+        expected_issuer = f'https://cognito-idp.{COGNITO_REGION}.amazonaws.com/{COGNITO_USER_POOL_ID}'
         if claims.get('iss') != expected_issuer:
             return False, None, "Invalid token issuer"
         

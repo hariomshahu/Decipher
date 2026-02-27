@@ -54,7 +54,7 @@ ANALYSIS_INDEX_HOST = os.getenv("ANALYSIS_INDEX_HOST", "https://index-dense-3sks
 S3_METADATA_PREFIX = "analysis-projects"
 
 # Models
-NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
 TITAN_EMBED_MODEL = "amazon.titan-embed-text-v2:0"
 
 # Chunking configuration

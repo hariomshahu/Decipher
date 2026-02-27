@@ -55,7 +55,7 @@ EVIDENCE_INDEX_NAME = os.getenv("EVIDENCE_INDEX_NAME", "document-analysis")
 EVIDENCE_INDEX_HOST = os.getenv("EVIDENCE_INDEX_HOST", "https://document-analysis-ycflunf.svc.aped-4627-b74a.pinecone.io")
 S3_EVIDENCE_PREFIX = "evidence-projects"
 
-NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
 TITAN_EMBED_MODEL = "amazon.titan-embed-text-v2:0"
 
 CHUNK_SIZE = 1500

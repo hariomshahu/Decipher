@@ -31,7 +31,7 @@ class GapAnalyzer:
     - Data: Missing quantitative information
     """
     
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     def __init__(self, bedrock_runtime):
         """

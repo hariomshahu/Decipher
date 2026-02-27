@@ -48,7 +48,7 @@ def detect_patterns_node(
     Returns:
         State updates with patterns
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     source_docs = state['source_documents']
     target_docs = state['target_documents']
@@ -180,7 +180,7 @@ def _extract_themes(
 ) -> List[Dict]:
     """Extract themes from a group of documents."""
     
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     if not documents:
         return []
@@ -233,7 +233,7 @@ def _detect_cross_group_patterns(
 ) -> List[Dict]:
     """Detect patterns that span multiple groups."""
     
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     if not group_themes:
         return []
