@@ -27,3 +27,14 @@ output "cloudwatch_log_group" {
   description = "CloudWatch log group for container logs"
   value       = aws_cloudwatch_log_group.app.name
 }
+
+output "acm_certificate_validation" {
+  description = "ACM DNS validation records -- add these as CNAME in Cloudflare"
+  value = {
+    for dvo in aws_acm_certificate.app.domain_validation_options : dvo.domain_name => {
+      name  = dvo.resource_record_name
+      type  = dvo.resource_record_type
+      value = dvo.resource_record_value
+    }
+  }
+}
