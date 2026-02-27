@@ -51,3 +51,9 @@ variable "health_check_path" {
   type        = string
   default     = "/health"
 }
+
+variable "domain_name" {
+  description = "Domain name for the application (e.g. decipher.devme.ai)"
+  type        = string
+  default     = "decipher.devme.ai"
+}
