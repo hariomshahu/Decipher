@@ -34,7 +34,7 @@ class ActorMapper:
     - Coalitions and alliances
     """
     
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     ENTITY_TYPES = [
         'organization',

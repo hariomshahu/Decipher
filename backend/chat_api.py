@@ -46,7 +46,7 @@ MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
 
 # Model configuration
 # Using EU region inference profile for Nova Pro
-NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
 MAX_CONTEXT_TOKENS = 300000  # Nova Pro limit
 CONTEXT_WARNING_THRESHOLD = 0.8  # 80% of limit
 

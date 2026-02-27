@@ -27,7 +27,7 @@ from pinecone import Pinecone
 AWS_REGION = os.getenv('AWS_REGION', 'eu-north-1')
 PINECONE_API_KEY = os.getenv('PINECONE_API_KEY')
 ANALYSIS_INDEX_HOST = os.getenv('ANALYSIS_INDEX_HOST', 'https://index-dense-3skszr9.svc.aped-4627-b74a.pinecone.io')
-NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
 EMBEDDING_MODEL = 'amazon.titan-embed-text-v2:0'
 
 # Initialize clients

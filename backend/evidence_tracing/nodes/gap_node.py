@@ -50,7 +50,7 @@ def identify_gaps_node(
     Returns:
         State updates with gap candidates
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     evaluation_questions = state['evaluation_questions']
     narratives = state['narratives']
@@ -236,7 +236,7 @@ def confirm_gaps_node(
     Returns:
         State updates with confirmed gaps
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     gap_candidates = state['gap_candidates']
     
@@ -351,7 +351,7 @@ def generate_recommendations_node(
     Returns:
         State updates with recommendations
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     confirmed_gaps = state['confirmed_gaps']
     evaluation_questions = state['evaluation_questions']
@@ -493,7 +493,7 @@ def _analyze_eq_gaps(
 ) -> List[GapCandidate]:
     """Analyze gaps relative to an evaluation question."""
     
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     gaps = []
     
@@ -563,7 +563,7 @@ def _identify_actor_gaps(
 ) -> List[GapCandidate]:
     """Identify important actors that may be underrepresented."""
     
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     gaps = []
     
@@ -656,7 +656,7 @@ def _search_narratives_for_aspect(aspect: str, narratives: List[NarrativeCandida
 def _extract_search_terms(description: str, bedrock_runtime) -> List[str]:
     """Extract search terms from gap description."""
     
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     prompt = f"""Extract 5-8 search keywords from this gap description.
 

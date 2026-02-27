@@ -206,7 +206,7 @@ def verify_traces_node(
     Returns:
         State updates with verified traces
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     traces = state['traces']
     narratives = state['narratives']
@@ -392,7 +392,7 @@ def generate_trace_feedback_node(state: EvidenceGraphState, bedrock_runtime) -> 
     Returns:
         State updates with trace feedback
     """
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     narratives = state['narratives']
     traces = state['traces']
@@ -637,7 +637,7 @@ def _llm_verify_match(
 ) -> Dict:
     """Use LLM to verify and classify match type."""
     
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     
     prompt = f"""Analyze if this text passage contains or references the given narrative.
 

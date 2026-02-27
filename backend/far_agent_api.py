@@ -51,7 +51,7 @@ except ImportError:
 bedrock_runtime = boto3.client('bedrock-runtime', region_name=os.getenv('AWS_REGION', 'eu-north-1'))
 
 # Model configuration - using EU inference profile for Nova Pro
-NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
 CLAUDE_MODEL = "anthropic.claude-3-sonnet-20240229-v1:0"
 
 # File handling

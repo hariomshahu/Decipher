@@ -38,7 +38,7 @@ load_dotenv()
 
 # Configuration
 AWS_REGION = os.getenv('AWS_REGION', 'eu-north-1')
-NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
 S3_BUCKET = os.getenv('S3_BUCKET')
 USE_MULTI_STEP_MEL = os.getenv('USE_MULTI_STEP_MEL', 'false').lower() == 'true'
 NA_PLACEHOLDER_DEFAULT = "To be defined during program inception with implementing partners."

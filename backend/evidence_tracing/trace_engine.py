@@ -32,7 +32,7 @@ class TraceEngine:
     4. LLM verification of top matches
     """
     
-    NOVA_PRO_MODEL = "eu.amazon.nova-pro-v1:0"
+    NOVA_PRO_MODEL = "us.amazon.nova-pro-v1:0"
     TITAN_EMBED_MODEL = "amazon.titan-embed-text-v2:0"
     EMBEDDING_DIMENSION = 1024
     
