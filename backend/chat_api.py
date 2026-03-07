@@ -18,12 +18,14 @@ import time
 import re
 import sys
 from datetime import datetime
-from flask import jsonify, request, Response, stream_with_context
+from flask import jsonify, request, Response, stream_with_context, g
 from werkzeug.utils import secure_filename
 import hashlib
+import uuid
 from retrieval_system import RetrievalComparison
 from filter_extractor import FilterExtractor
 from dotenv import load_dotenv
+from cognito_auth import optional_auth
 import PyPDF2
 import docx
 import io
@@ -95,12 +97,52 @@ def extract_text_from_file(file_obj, filename):
     return "", 0
 
 
-def generate_presigned_url(s3_key, expiration=3600):
+def _upload_s3_key(user_id, file_id):
+    """Build the S3 object key for a user-uploaded file."""
+    return f"uploads/{user_id}/{file_id}.json"
+
+
+def store_upload_in_s3(user_id, file_id, filename, text_content, num_pages, file_size):
+    """Persist extracted text to S3 so the stream endpoint can retrieve it by ID."""
+    key = _upload_s3_key(user_id, file_id)
+    payload = json.dumps({
+        'file_id': file_id,
+        'filename': filename,
+        'text_content': text_content,
+        'num_pages': num_pages,
+        'file_size': file_size,
+        'uploaded_at': datetime.utcnow().isoformat(),
+        'user_id': user_id,
+    })
+    s3_client.put_object(
+        Bucket=UPLOAD_BUCKET,
+        Key=key,
+        Body=payload.encode('utf-8'),
+        ContentType='application/json',
+    )
+    return key
+
+
+def fetch_upload_from_s3(user_id, file_id):
+    """Retrieve the stored upload JSON from S3. Returns dict or None."""
+    key = _upload_s3_key(user_id, file_id)
+    try:
+        resp = s3_client.get_object(Bucket=UPLOAD_BUCKET, Key=key)
+        return json.loads(resp['Body'].read().decode('utf-8'))
+    except s3_client.exceptions.NoSuchKey:
+        return None
+    except Exception as e:
+        sys.stderr.write(f"Error fetching upload {key}: {e}\n")
+        sys.stderr.flush()
+        return None
+
+
+def generate_presigned_url(s3_key, expiration=3600, bucket=None):
     """Generate presigned URL for S3 object"""
     try:
         url = s3_client.generate_presigned_url(
             'get_object',
-            Params={'Bucket': S3_BUCKET, 'Key': s3_key},
+            Params={'Bucket': bucket or S3_BUCKET, 'Key': s3_key},
             ExpiresIn=expiration
         )
         return url
@@ -371,8 +413,9 @@ def manage_conversation_history(history, max_recent=5, max_tokens=MAX_HISTORY_TO
 
 
 def chat_upload_file(app):
-    """Handle file upload for chat context"""
+    """Handle file upload for chat context — extracts text and persists to S3."""
     @app.route('/api/chat/upload', methods=['POST'])
+    @optional_auth
     def upload_file():
         try:
             if 'file' not in request.files:
@@ -389,10 +432,9 @@ def chat_upload_file(app):
                     'error': f'File type not allowed. Allowed types: {", ".join(ALLOWED_EXTENSIONS)}'
                 }), 400
 
-            # Check file size
-            file.seek(0, 2)  # Seek to end
+            file.seek(0, 2)
             file_size = file.tell()
-            file.seek(0)  # Reset to beginning
+            file.seek(0)
 
             if file_size > MAX_FILE_SIZE:
                 return jsonify({
@@ -400,15 +442,21 @@ def chat_upload_file(app):
                     'error': f'File too large. Maximum size: {MAX_FILE_SIZE / 1024 / 1024}MB'
                 }), 400
 
-            # Extract text content and page count
             filename = secure_filename(file.filename)
             try:
                 text_content, num_pages = extract_text_from_file(file, filename)
             except Exception as e:
                 return jsonify({'success': False, 'error': str(e)}), 500
 
-            # Generate unique file ID
-            file_id = hashlib.md5(f"{filename}{time.time()}".encode()).hexdigest()
+            if not text_content or not text_content.strip():
+                return jsonify({'success': False, 'error': 'Could not extract any text from the uploaded file'}), 400
+
+            file_id = uuid.uuid4().hex
+            user_id = getattr(g, 'user_id', None) or 'anonymous'
+
+            s3_key = store_upload_in_s3(user_id, file_id, filename, text_content, num_pages, file_size)
+            sys.stderr.write(f"[upload] stored {filename} → s3://{UPLOAD_BUCKET}/{s3_key}  ({len(text_content)} chars, {num_pages} pages)\n")
+            sys.stderr.flush()
 
             return jsonify({
                 'success': True,
@@ -416,14 +464,15 @@ def chat_upload_file(app):
                     'id': file_id,
                     'filename': filename,
                     'size': file_size,
-                    'text_content': text_content[:1000] + '...' if len(text_content) > 1000 else text_content,
-                    'full_text_length': len(text_content),
                     'num_pages': num_pages,
-                    's3_key': None
+                    'full_text_length': len(text_content),
+                    'user_id': user_id,
                 }
             })
 
         except Exception as e:
+            sys.stderr.write(f"[upload] error: {e}\n")
+            sys.stderr.flush()
             return jsonify({'success': False, 'error': str(e)}), 500
 
 
@@ -436,7 +485,27 @@ def chat_stream(app):
                 data = request.get_json()
                 query = data.get('query', '')
                 history = data.get('history', [])
-                uploaded_files = data.get('uploaded_files', [])
+                uploaded_files_raw = data.get('uploaded_files', [])
+
+                # Hydrate uploaded files from S3 — the frontend only sends id + filename
+                uploaded_files = []
+                for uf in uploaded_files_raw:
+                    file_id = uf.get('id')
+                    user_id = uf.get('user_id', 'anonymous')
+                    if not file_id:
+                        continue
+                    stored = fetch_upload_from_s3(user_id, file_id)
+                    if stored:
+                        uploaded_files.append({
+                            'id': file_id,
+                            'filename': stored.get('filename', uf.get('filename', 'uploaded file')),
+                            'text_content': stored.get('text_content', ''),
+                            'num_pages': stored.get('num_pages', 0),
+                            's3_key': _upload_s3_key(user_id, file_id),
+                        })
+                    else:
+                        sys.stderr.write(f"[stream] could not fetch upload {file_id} for user {user_id}\n")
+                        sys.stderr.flush()
 
                 # Detect if user wants to exclude citations (check current query and conversation history)
                 query_lower = query.lower()
@@ -621,7 +690,7 @@ Answer:"""
                                     'excerpt': uploaded_file.get('text_content', '')[:200] if 'text_content' in uploaded_file else '',
                                     'score': 1.0,
                                     's3_key': uploaded_file.get('s3_key'),
-                                    'url': generate_presigned_url(uploaded_file.get('s3_key')) if uploaded_file.get('s3_key') else None
+                                    'url': generate_presigned_url(uploaded_file.get('s3_key'), bucket=UPLOAD_BUCKET) if uploaded_file.get('s3_key') else None
                                 })
                             
                             yield f"data: {json.dumps({'type': 'answer', 'content': response, 'sources': sources})}\n\n"

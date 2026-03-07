@@ -1,0 +1,106 @@
+"""
+Chat router: /api/chat/* endpoints.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import uuid
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+
+from app.config import settings
+from app.dependencies.auth import optional_auth
+from app.schemas.chat import ChatStreamRequest, HealthResponse, UploadResponse, FileInfo
+from app.services.file_processing import (
+    allowed_file,
+    extract_text_from_file,
+    store_upload_in_s3,
+)
+from app.services.answer_generation import generate_chat_events
+
+router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+
+@router.get("/health", response_model=HealthResponse)
+async def health():
+    return {"success": True, "status": "healthy", "service": "Chat API"}
+
+
+@router.post("/upload")
+async def upload(
+    file: UploadFile = File(...),
+    user: dict | None = Depends(optional_auth),
+):
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No file selected")
+
+    if not allowed_file(file.filename):
+        raise HTTPException(
+            status_code=400,
+            detail=f"File type not allowed. Allowed types: {', '.join(settings.allowed_extensions)}",
+        )
+
+    file_bytes = await file.read()
+    file_size = len(file_bytes)
+
+    if file_size > settings.max_file_size:
+        raise HTTPException(
+            status_code=400,
+            detail=f"File too large. Maximum size: {settings.max_file_size / 1024 / 1024}MB",
+        )
+
+    # secure_filename equivalent
+    filename = file.filename.replace("/", "_").replace("\\", "_")
+
+    try:
+        text_content, num_pages = extract_text_from_file(file_bytes, filename)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    if not text_content or not text_content.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Could not extract any text from the uploaded file",
+        )
+
+    file_id = uuid.uuid4().hex
+    user_id = (user or {}).get("user_id") or "anonymous"
+
+    s3_key = store_upload_in_s3(user_id, file_id, filename, text_content, num_pages, file_size)
+    sys.stderr.write(
+        f"[upload] stored {filename} -> s3://{settings.upload_bucket}/{s3_key}  "
+        f"({len(text_content)} chars, {num_pages} pages)\n"
+    )
+    sys.stderr.flush()
+
+    return {
+        "success": True,
+        "file": {
+            "id": file_id,
+            "filename": filename,
+            "size": file_size,
+            "num_pages": num_pages,
+            "full_text_length": len(text_content),
+            "user_id": user_id,
+        },
+    }
+
+
+@router.post("/stream")
+async def stream(request: ChatStreamRequest):
+    def event_generator():
+        try:
+            uploaded_files_raw = [uf.model_dump() for uf in request.uploaded_files]
+            for event in generate_chat_events(
+                query=request.query,
+                history=request.history,
+                uploaded_files_raw=uploaded_files_raw,
+            ):
+                yield f"data: {json.dumps(event)}\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
