@@ -6,6 +6,7 @@ Flask decorators replaced with FastAPI Depends() callables.
 """
 
 import json
+import os
 import time
 import urllib.request
 from typing import Any, Optional
@@ -15,6 +16,12 @@ from jose import jwt, jwk
 from jose.utils import base64url_decode
 
 from app.config import settings
+
+_ENVIRONMENT = os.environ.get("ENVIRONMENT", "production")
+_DEV_AUTH_BYPASS = (
+    os.environ.get("ENABLE_DEV_AUTH_BYPASS", "false").lower() == "true"
+    and _ENVIRONMENT != "production"
+)
 
 _jwks_cache: dict[str, Any] = {}
 _jwks_cache_time: float = 0
@@ -71,12 +78,16 @@ def verify_cognito_token(token: str) -> tuple[bool, Optional[dict], Optional[str
         return False, None, "No token provided"
 
     if not settings.cognito_user_pool_id:
-        return True, {
-            "sub": "dev-user",
-            "email": "dev@example.com",
-            "name": "Development User",
-            "email_verified": True,
-        }, None
+        if _DEV_AUTH_BYPASS:
+            print("WARNING: Dev auth bypass active -- returning mock user. "
+                  "NEVER enable ENABLE_DEV_AUTH_BYPASS in production.")
+            return True, {
+                "sub": "dev-user",
+                "email": "dev@example.com",
+                "name": "Development User",
+                "email_verified": True,
+            }, None
+        return False, None, "COGNITO_USER_POOL_ID is not configured"
 
     try:
         signing_key = get_signing_key(token)

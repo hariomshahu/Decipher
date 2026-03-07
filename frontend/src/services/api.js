@@ -5,14 +5,22 @@
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 
-// Auth token getter - will be set by AuthContext
 let getAuthToken = null;
+let onAuthExpired = null;
 
-/**
- * Set the function to get auth tokens
- */
 export function setAuthTokenGetter(getter) {
   getAuthToken = getter;
+}
+
+export function setOnAuthExpired(callback) {
+  onAuthExpired = callback;
+}
+
+function handleResponseStatus(response) {
+  if (response.status === 401 && onAuthExpired) {
+    onAuthExpired();
+  }
+  return response;
 }
 
 /**
@@ -52,14 +60,15 @@ export async function uploadFile(file) {
     }
   }
 
-  const response = await fetch(`${API_BASE_URL}/api/chat/upload`, {
-    method: 'POST',
-    headers,
-    body: formData
-  });
+  const response = handleResponseStatus(
+    await fetch(`${API_BASE_URL}/api/chat/upload`, {
+      method: 'POST',
+      headers,
+      body: formData,
+    })
+  );
 
-  const data = await response.json();
-  return data;
+  return await response.json();
 }
 
 /**
@@ -68,23 +77,24 @@ export async function uploadFile(file) {
 export async function streamChatMessage(message, history, files, onEvent) {
   const headers = await getAuthHeaders();
 
-  const response = await fetch(`${API_BASE_URL}/api/chat/stream`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      query: message,
-      history,
-      uploaded_files: files.map(f => ({
-        id: f.id,
-        filename: f.filename,
-        text_content: f.content
-      }))
+  const response = handleResponseStatus(
+    await fetch(`${API_BASE_URL}/api/chat/stream`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        query: message,
+        history,
+        uploaded_files: files.map(f => ({
+          id: f.id,
+          filename: f.filename,
+          text_content: f.content,
+        })),
+      }),
     })
-  });
+  );
 
   if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Chat request failed: ${errorText}`);
+    throw new Error(`Chat request failed (${response.status})`);
   }
 
   const reader = response.body.getReader();
@@ -118,9 +128,11 @@ export async function streamChatMessage(message, history, files, onEvent) {
 export async function listFolders(prefix = '') {
   const headers = await getAuthHeaders();
 
-  const response = await fetch(`${API_BASE_URL}/api/proposals/folders?prefix=${encodeURIComponent(prefix)}`, {
-    headers
-  });
+  const response = handleResponseStatus(
+    await fetch(`${API_BASE_URL}/api/proposals/folders?prefix=${encodeURIComponent(prefix)}`, {
+      headers,
+    })
+  );
 
   return await response.json();
 }
@@ -131,14 +143,16 @@ export async function listFolders(prefix = '') {
 export async function queryMissingInfoStreaming(query, folder, onEvent) {
   const headers = await getAuthHeaders();
 
-  const response = await fetch(`${API_BASE_URL}/api/proposals/query-missing`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ query, folder })
-  });
+  const response = handleResponseStatus(
+    await fetch(`${API_BASE_URL}/api/proposals/query-missing`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ query, folder }),
+    })
+  );
 
   if (!response.ok) {
-    throw new Error(`Query failed: ${response.statusText}`);
+    throw new Error(`Query failed (${response.status})`);
   }
 
   const reader = response.body.getReader();
@@ -168,8 +182,9 @@ export async function queryMissingInfoStreaming(query, folder, onEvent) {
 
 export default {
   setAuthTokenGetter,
+  setOnAuthExpired,
   uploadFile,
   streamChatMessage,
   listFolders,
-  queryMissingInfoStreaming
+  queryMissingInfoStreaming,
 };

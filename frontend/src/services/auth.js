@@ -118,7 +118,9 @@ class AuthService {
           const user = await this.getCurrentUser();
           this.notifySessionChange(user);
         } catch (autoSignInError) {
-          console.log('Auto sign-in not available:', autoSignInError);
+          if (import.meta.env.DEV) {
+            console.debug('Auto sign-in not available:', autoSignInError);
+          }
         }
       }
 
@@ -297,7 +299,9 @@ class AuthService {
   async getIdToken() {
     const session = await this.getSession();
     const token = session?.idToken || null;
-    console.log('[AUTH] getIdToken called - session exists:', !!session, 'token exists:', !!token);
+    if (import.meta.env.DEV) {
+      console.debug('[AUTH] getIdToken - session:', !!session, 'token:', !!token);
+    }
     return token;
   }
 

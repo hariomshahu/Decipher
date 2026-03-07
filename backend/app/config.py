@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from pydantic_settings import BaseSettings
 
 
@@ -16,8 +18,8 @@ class Settings(BaseSettings):
     max_file_size: int = 10 * 1024 * 1024  # 10MB
     allowed_extensions: set[str] = {"pdf", "docx", "txt"}
 
-    cognito_user_pool_id: str = "eu-north-1_ke6PRRqAv"
-    cognito_client_id: str = "719teq1lf9015behmc0gr06nms"
+    cognito_user_pool_id: str = ""
+    cognito_client_id: str = ""
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 
@@ -26,3 +28,13 @@ settings = Settings()
 
 if not settings.upload_bucket:
     settings.upload_bucket = settings.s3_bucket
+
+_env = os.environ.get("ENVIRONMENT", "production")
+_dev_bypass = os.environ.get("ENABLE_DEV_AUTH_BYPASS", "false").lower() == "true" and _env != "production"
+if not settings.cognito_user_pool_id and not _dev_bypass:
+    import sys
+    print(
+        "FATAL: COGNITO_USER_POOL_ID is not set and dev auth bypass is disabled. "
+        "Set the env var or enable ENABLE_DEV_AUTH_BYPASS=true (non-production only).",
+        file=sys.stderr,
+    )

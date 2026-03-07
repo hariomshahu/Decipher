@@ -41,6 +41,7 @@ from .pattern_detector import PatternDetector
 from .gap_analyzer import GapAnalyzer
 from .comparison_generator import ComparisonGenerator
 from .export_handler import ExportHandler
+from cognito_auth import require_auth
 
 load_dotenv()
 
@@ -294,15 +295,18 @@ def sse_response(generator):
 # ==========================================
 
 @evidence_bp.route('/api/evidence/projects', methods=['GET'])
+@require_auth
 def list_projects():
     """List all evidence tracing projects."""
     try:
         projects = list_all_projects()
         return jsonify({'success': True, 'projects': projects})
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"Error: {e}")
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 @evidence_bp.route('/api/evidence/projects', methods=['POST'])
+@require_auth
 def create_project():
     """Create a new evidence tracing project."""
     try:
@@ -324,9 +328,11 @@ def create_project():
             return jsonify({'success': False, 'error': 'Failed to save project'}), 500
     
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"Error: {e}")
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 @evidence_bp.route('/api/evidence/projects/<project_id>', methods=['GET'])
+@require_auth
 def get_project(project_id):
     """Get project details."""
     try:
@@ -335,9 +341,11 @@ def get_project(project_id):
             return jsonify({'success': False, 'error': 'Project not found'}), 404
         return jsonify({'success': True, 'project': project.to_dict()})
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"Error: {e}")
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 @evidence_bp.route('/api/evidence/projects/<project_id>', methods=['PUT'])
+@require_auth
 def update_project(project_id):
     """Update project details."""
     try:
@@ -361,9 +369,11 @@ def update_project(project_id):
             return jsonify({'success': False, 'error': 'Failed to save'}), 500
     
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"Error: {e}")
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 @evidence_bp.route('/api/evidence/projects/<project_id>', methods=['DELETE'])
+@require_auth
 def delete_project(project_id):
     """Delete a project and all its data."""
     try:
@@ -383,13 +393,15 @@ def delete_project(project_id):
         
         return jsonify({'success': True})
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"Error: {e}")
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 # ==========================================
 # COLLECTION MANAGEMENT ENDPOINTS
 # ==========================================
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/collections', methods=['GET'])
+@require_auth
 def list_collections(project_id):
     """List collections in a project."""
     try:
@@ -400,9 +412,11 @@ def list_collections(project_id):
         collections = [c.to_dict() for c in project.collections]
         return jsonify({'success': True, 'collections': collections})
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"Error: {e}")
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/collections', methods=['POST'])
+@require_auth
 def create_collection(project_id):
     """Create a new document collection."""
     try:
@@ -444,9 +458,11 @@ def create_collection(project_id):
             return jsonify({'success': False, 'error': 'Failed to save'}), 500
     
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"Error: {e}")
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/collections/<collection_id>', methods=['DELETE'])
+@require_auth
 def delete_collection(project_id, collection_id):
     """Delete a collection."""
     try:
@@ -478,13 +494,15 @@ def delete_collection(project_id, collection_id):
         return jsonify({'success': True})
     
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"Error: {e}")
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 # ==========================================
 # DOCUMENT UPLOAD ENDPOINTS
 # ==========================================
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/collections/<collection_id>/upload', methods=['POST'])
+@require_auth
 def upload_documents(project_id, collection_id):
     """Upload documents to a collection."""
     try:
@@ -545,9 +563,10 @@ def upload_documents(project_id, collection_id):
     
     except Exception as e:
         traceback.print_exc()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/collections/<collection_id>/index', methods=['POST'])
+@require_auth
 def index_collection(project_id, collection_id):
     """Index documents in a collection using contextual retrieval."""
     try:
@@ -709,10 +728,11 @@ def index_collection(project_id, collection_id):
     
     except Exception as e:
         traceback.print_exc()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/collections/<collection_id>/documents/<doc_id>', methods=['DELETE'])
+@require_auth
 def delete_document(project_id, collection_id, doc_id):
     """Delete a document and its chunks from the index."""
     try:
@@ -770,13 +790,14 @@ def delete_document(project_id, collection_id, doc_id):
     
     except Exception as e:
         traceback.print_exc()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 # ==========================================
 # NARRATIVE EXTRACTION ENDPOINTS
 # ==========================================
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/extract-narratives', methods=['POST'])
+@require_auth
 def extract_narratives(project_id):
     """Extract narratives from source documents."""
     try:
@@ -852,9 +873,10 @@ def extract_narratives(project_id):
     
     except Exception as e:
         traceback.print_exc()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/narratives', methods=['GET'])
+@require_auth
 def get_narratives(project_id):
     """Get extracted narratives."""
     try:
@@ -865,13 +887,15 @@ def get_narratives(project_id):
         narratives = [n.to_dict() for n in project.narratives]
         return jsonify({'success': True, 'narratives': narratives})
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"Error: {e}")
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 # ==========================================
 # TRACE EXECUTION ENDPOINTS
 # ==========================================
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/trace', methods=['POST'])
+@require_auth
 def run_trace(project_id):
     """Trace narratives across target collections."""
     try:
@@ -937,9 +961,10 @@ def run_trace(project_id):
     
     except Exception as e:
         traceback.print_exc()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/trace-results', methods=['GET'])
+@require_auth
 def get_trace_results(project_id):
     """Get trace results."""
     try:
@@ -961,13 +986,15 @@ def get_trace_results(project_id):
             'count': len(all_traces)
         })
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"Error: {e}")
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 # ==========================================
 # LANDSCAPE ANALYSIS ENDPOINTS
 # ==========================================
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/actors', methods=['POST'])
+@require_auth
 def analyze_actors(project_id):
     """Extract and map actors from documents."""
     try:
@@ -1023,9 +1050,10 @@ def analyze_actors(project_id):
     
     except Exception as e:
         traceback.print_exc()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/patterns', methods=['POST'])
+@require_auth
 def detect_patterns(project_id):
     """Detect patterns across documents."""
     try:
@@ -1088,9 +1116,10 @@ def detect_patterns(project_id):
     
     except Exception as e:
         traceback.print_exc()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/gaps', methods=['POST'])
+@require_auth
 def analyze_gaps(project_id):
     """Identify gaps based on evaluation questions."""
     try:
@@ -1147,9 +1176,10 @@ def analyze_gaps(project_id):
     
     except Exception as e:
         traceback.print_exc()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/comparison', methods=['POST'])
+@require_auth
 def generate_comparison(project_id):
     """Generate fora comparison table."""
     try:
@@ -1194,13 +1224,14 @@ def generate_comparison(project_id):
     
     except Exception as e:
         traceback.print_exc()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 # ==========================================
 # EXPORT ENDPOINTS
 # ==========================================
 
 @evidence_bp.route('/api/evidence/projects/<project_id>/export', methods=['POST'])
+@require_auth
 def export_project(project_id):
     """Export project data."""
     try:
@@ -1278,7 +1309,7 @@ def export_project(project_id):
     
     except Exception as e:
         traceback.print_exc()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 # ==========================================
 # HEALTH CHECK

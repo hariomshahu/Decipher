@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import authService from '../services/auth';
-import { setAuthTokenGetter } from '../services/api';
+import { setAuthTokenGetter, setOnAuthExpired } from '../services/api';
 
 const AuthContext = createContext(null);
 
@@ -15,6 +15,11 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     checkAuthState();
+
+    setOnAuthExpired(() => {
+      setUser(null);
+    });
+
     const unsubscribe = authService.addSessionListener(setUser);
     return () => unsubscribe();
   }, []);

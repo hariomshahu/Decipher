@@ -1,0 +1,185 @@
+WORLD HEALTH ORGANIZATION
+GUIDANCE ON CLIMATE-RESILIENT HEALTH SYSTEMS
+Technical Document | 2025
+
+INTRODUCTION
+------------
+Climate change is the greatest health threat of the 21st century. This guidance document provides evidence-based recommendations for building climate-resilient health systems capable of protecting population health under changing climate conditions.
+
+The guidance addresses key areas including health workforce, infrastructure, supply chains, surveillance, and governance. It is intended for national health authorities, health facility managers, and development partners supporting health system strengthening.
+
+CHAPTER 1: UNDERSTANDING CLIMATE HEALTH RISKS
+---------------------------------------------
+
+1.1 Direct Health Impacts
+- Heat-related illness and mortality
+- Injuries and deaths from extreme weather events
+- Respiratory impacts from air pollution and wildfires
+- Waterborne diseases from flooding
+
+1.2 Indirect Health Impacts
+- Vector-borne disease range expansion
+- Food insecurity and malnutrition
+- Mental health impacts
+- Population displacement and migration
+
+1.3 Health System Impacts
+- Infrastructure damage and service disruption
+- Supply chain interruptions
+- Workforce stress and displacement
+- Increased demand for services
+
+CHAPTER 2: HEALTH WORKFORCE RESILIENCE
+--------------------------------------
+
+2.1 Training and Education
+Recommendation: Integrate climate health into all levels of health professional education
+
+Key Actions:
+- Update medical and nursing curricula to include climate health
+- Develop continuing education programs for current workforce
+- Create specialized training for emergency response
+- Include climate health in community health worker training
+
+2.2 Workforce Protection
+Recommendation: Protect health workers from climate-related occupational hazards
+
+Key Actions:
+- Implement heat stress prevention measures
+- Provide appropriate protective equipment
+- Develop protocols for working during extreme events
+- Support mental health and well-being
+
+2.3 Surge Capacity
+Recommendation: Build workforce surge capacity for climate emergencies
+
+Key Actions:
+- Maintain registries of reserve health professionals
+- Cross-train staff for emergency roles
+- Establish mutual aid agreements between facilities
+- Plan for volunteer mobilization
+
+CHAPTER 3: INFRASTRUCTURE RESILIENCE
+------------------------------------
+
+3.1 Facility Assessment
+Recommendation: Assess all health facilities for climate vulnerability
+
+Key Actions:
+- Conduct systematic vulnerability assessments
+- Prioritize facilities based on risk and criticality
+- Develop facility-specific adaptation plans
+- Monitor and update assessments regularly
+
+3.2 Climate-Resilient Design
+Recommendation: Ensure health facilities can withstand projected climate conditions
+
+Key Actions:
+- Design for extreme temperature management
+- Ensure structural resilience to storms and flooding
+- Install renewable energy with battery backup
+- Implement water conservation and recycling
+
+3.3 Essential Services Continuity
+Recommendation: Maintain essential services during climate events
+
+Key Actions:
+- Develop business continuity plans
+- Ensure backup power for critical functions
+- Stockpile essential supplies
+- Establish alternative service delivery mechanisms
+
+CHAPTER 4: SUPPLY CHAIN RESILIENCE
+----------------------------------
+
+4.1 Vulnerability Mapping
+Recommendation: Map supply chain climate vulnerabilities
+
+Key Actions:
+- Identify climate-sensitive points in supply chains
+- Assess supplier and transport route vulnerabilities
+- Model potential disruption scenarios
+- Develop mitigation strategies
+
+4.2 Cold Chain Strengthening
+Recommendation: Strengthen cold chain resilience for vaccines and medicines
+
+Key Actions:
+- Install solar-powered refrigeration
+- Develop backup cooling systems
+- Train staff on cold chain management
+- Monitor and maintain equipment
+
+4.3 Strategic Reserves
+Recommendation: Maintain strategic reserves of essential supplies
+
+Key Actions:
+- Establish regional stockpiles
+- Diversify supplier networks
+- Pre-position supplies in vulnerable areas
+- Coordinate with emergency management
+
+CHAPTER 5: SURVEILLANCE AND EARLY WARNING
+-----------------------------------------
+
+5.1 Integrated Surveillance
+Recommendation: Integrate climate and health surveillance systems
+
+Key Actions:
+- Link meteorological and health data systems
+- Establish climate-sensitive disease indicators
+- Develop predictive models for disease outbreaks
+- Share data across sectors and borders
+
+5.2 Early Warning Systems
+Recommendation: Establish early warning systems for climate health risks
+
+Key Actions:
+- Develop heat-health warning systems
+- Create alerts for vector-borne disease risk
+- Establish flood and storm health advisories
+- Ensure warnings reach vulnerable populations
+
+5.3 Response Protocols
+Recommendation: Develop standardized response protocols for climate health events
+
+Key Actions:
+- Create trigger-based response mechanisms
+- Define roles and responsibilities
+- Establish communication channels
+- Conduct regular drills and exercises
+
+CHAPTER 6: GOVERNANCE AND FINANCING
+-----------------------------------
+
+6.1 Cross-Sectoral Coordination
+Recommendation: Establish mechanisms for climate-health coordination
+
+Key Actions:
+- Create inter-ministerial committees
+- Include health in climate policy processes
+- Engage non-health sectors in health protection
+- Build coalitions for climate health action
+
+6.2 Financing
+Recommendation: Mobilize adequate resources for climate health adaptation
+
+Key Actions:
+- Increase domestic health budget allocations
+- Access climate finance mechanisms
+- Leverage development assistance
+- Engage private sector investment
+
+6.3 Equity
+Recommendation: Ensure climate health actions reach vulnerable populations
+
+Key Actions:
+- Conduct equity-focused assessments
+- Target interventions to highest-need groups
+- Monitor equity outcomes
+- Include communities in planning and implementation
+
+CONCLUSION
+----------
+Building climate-resilient health systems requires sustained commitment, adequate resources, and coordinated action across sectors. This guidance provides a framework for action, but implementation must be adapted to local contexts and capacities. WHO stands ready to support countries in protecting population health from climate change.
+

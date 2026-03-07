@@ -8,8 +8,10 @@ import json
 import sys
 import uuid
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 
 from app.config import settings
 from app.dependencies.auth import optional_auth
@@ -21,6 +23,7 @@ from app.services.file_processing import (
 )
 from app.services.answer_generation import generate_chat_events
 
+limiter = Limiter(key_func=get_remote_address)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
@@ -30,7 +33,9 @@ async def health():
 
 
 @router.post("/upload")
+@limiter.limit("10/minute")
 async def upload(
+    request: Request,
     file: UploadFile = File(...),
     user: dict | None = Depends(optional_auth),
 ):
@@ -58,7 +63,8 @@ async def upload(
     try:
         text_content, num_pages = extract_text_from_file(file_bytes, filename)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        sys.stderr.write(f"[upload] text extraction error: {e}\n")
+        raise HTTPException(status_code=500, detail="Failed to process the uploaded file")
 
     if not text_content or not text_content.strip():
         raise HTTPException(
@@ -90,17 +96,23 @@ async def upload(
 
 
 @router.post("/stream")
-async def stream(request: ChatStreamRequest):
+@limiter.limit("20/minute")
+async def stream(
+    request: Request,
+    body: ChatStreamRequest,
+    user: dict | None = Depends(optional_auth),
+):
     def event_generator():
         try:
-            uploaded_files_raw = [uf.model_dump() for uf in request.uploaded_files]
+            uploaded_files_raw = [uf.model_dump() for uf in body.uploaded_files]
             for event in generate_chat_events(
-                query=request.query,
-                history=request.history,
+                query=body.query,
+                history=body.history,
                 uploaded_files_raw=uploaded_files_raw,
             ):
                 yield f"data: {json.dumps(event)}\n\n"
         except Exception as e:
-            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+            sys.stderr.write(f"[stream] error: {e}\n")
+            yield f"data: {json.dumps({'type': 'error', 'message': 'An internal error occurred'})}\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
