@@ -27,8 +27,13 @@ from jose.utils import base64url_decode
 # ==========================================
 
 AWS_REGION = os.environ.get('AWS_REGION', 'eu-north-1')
-COGNITO_USER_POOL_ID = os.environ.get('COGNITO_USER_POOL_ID', 'eu-north-1_ke6PRRqAv')
-COGNITO_CLIENT_ID = os.environ.get('COGNITO_CLIENT_ID', '719teq1lf9015behmc0gr06nms')
+COGNITO_USER_POOL_ID = os.environ.get('COGNITO_USER_POOL_ID', '')
+COGNITO_CLIENT_ID = os.environ.get('COGNITO_CLIENT_ID', '')
+ENVIRONMENT = os.environ.get('ENVIRONMENT', 'production')
+_DEV_AUTH_BYPASS = (
+    os.environ.get('ENABLE_DEV_AUTH_BYPASS', 'false').lower() == 'true'
+    and ENVIRONMENT != 'production'
+)
 
 COGNITO_REGION = COGNITO_USER_POOL_ID.split('_')[0] if '_' in COGNITO_USER_POOL_ID else AWS_REGION
 
@@ -122,15 +127,16 @@ def verify_cognito_token(token: str) -> Tuple[bool, Optional[Dict[str, Any]], Op
         return False, None, "No token provided"
     
     if not COGNITO_USER_POOL_ID:
-        print("Warning: COGNITO_USER_POOL_ID not configured, skipping token verification")
-        # In development mode, we might want to allow unauthenticated access
-        # Return a mock user for development
-        return True, {
-            'sub': 'dev-user',
-            'email': 'dev@example.com',
-            'name': 'Development User',
-            'email_verified': True,
-        }, None
+        if _DEV_AUTH_BYPASS:
+            print("WARNING: Dev auth bypass active -- returning mock user. "
+                  "NEVER enable ENABLE_DEV_AUTH_BYPASS in production.")
+            return True, {
+                'sub': 'dev-user',
+                'email': 'dev@example.com',
+                'name': 'Development User',
+                'email_verified': True,
+            }, None
+        return False, None, "COGNITO_USER_POOL_ID is not configured"
     
     try:
         # Get the signing key

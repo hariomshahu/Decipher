@@ -18,14 +18,22 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+_DEFAULT_ORIGINS = "https://d1hwm54siqkb6u.cloudfront.net,http://localhost:3000,http://localhost:5173"
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.environ.get("ALLOWED_ORIGINS", _DEFAULT_ORIGINS).split(",")
+    if o.strip()
+]
+
 app = Flask(__name__,
             template_folder='templates',
             static_folder='static')
 CORS(app, resources={
     r"/api/*": {
-        "origins": "*",
+        "origins": ALLOWED_ORIGINS,
         "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        "allow_headers": ["Content-Type", "Authorization"]
+        "allow_headers": ["Content-Type", "Authorization"],
+        "supports_credentials": True,
     }
 })
 
@@ -149,7 +157,8 @@ def get_metadata_stats():
                 'error': 'Statistics not found. Please run process_metadata_stats.py first.'
             }), 404
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"Error fetching stats: {e}")
+        return jsonify({'success': False, 'error': 'Internal server error'}), 500
 
 
 @app.route('/api/health', methods=['GET'])
@@ -252,5 +261,9 @@ if __name__ == '__main__':
     print("Server running at: http://0.0.0.0:5000")
     print("="*80 + "\n")
 
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    app.run(
+        host='0.0.0.0',
+        port=5000,
+        debug=os.getenv('FLASK_DEBUG', 'false').lower() == 'true',
+    )
 

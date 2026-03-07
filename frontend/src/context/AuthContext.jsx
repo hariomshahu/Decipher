@@ -7,7 +7,7 @@
 
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import authService from '../services/auth';
-import { setAuthTokenGetter } from '../services/api';
+import { setAuthTokenGetter, setOnAuthExpired } from '../services/api';
 
 // Create the context
 const AuthContext = createContext(null);
@@ -21,17 +21,18 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Set up auth token getter IMMEDIATELY (not in useEffect)
-  // This ensures API calls can get tokens before any component mounts
   if (typeof setAuthTokenGetter === 'function') {
     setAuthTokenGetter(() => authService.getIdToken());
   }
 
-  // Check for existing session on mount
   useEffect(() => {
     checkAuthState();
-    
-    // Listen for session changes
+
+    setOnAuthExpired(() => {
+      setUser(null);
+      window.location.href = '/login';
+    });
+
     const unsubscribe = authService.addSessionListener((newUser) => {
       setUser(newUser);
     });

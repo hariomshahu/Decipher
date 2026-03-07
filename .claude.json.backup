@@ -1,0 +1,68 @@
+{
+  "installMethod": "unknown",
+  "autoUpdates": true,
+  "cachedStatsigGates": {
+    "tengu_tool_pear": false,
+    "tengu_disable_bypass_permissions_mode": false,
+    "tengu_vscode_review_upsell": false
+  },
+  "cachedGrowthBookFeatures": {
+    "tengu_1p_event_batch_config": {
+      "scheduledDelayMillis": 5000,
+      "maxExportBatchSize": 200,
+      "maxQueueSize": 8192
+    },
+    "tengu_mcp_tool_search": true,
+    "tengu_scratch": false,
+    "tengu_brass_pebble": false,
+    "tengu_disable_bypass_permissions_mode": false,
+    "tengu_event_sampling_config": {},
+    "tengu_tool_pear": false,
+    "tengu_log_segment_events": false,
+    "tengu_log_datadog_events": true,
+    "tengu_claudeai_mcp_connectors": true,
+    "tengu_keybinding_customization": false,
+    "tengu_c4w_usage_limit_notifications_enabled": true,
+    "tengu_thinkback": false,
+    "tengu_pid_based_version_locking": true,
+    "tengu_vscode_review_upsell": false,
+    "tengu_vscode_onboarding": false,
+    "enhanced_telemetry_beta": false,
+    "tengu_cache_plum_violet": false,
+    "tengu_streaming_tool_execution2": false,
+    "tengu_tool_search_unsupported_models": [
+      "haiku"
+    ],
+    "tengu_attribution_header": true,
+    "tengu_bash_haiku_prefetch": true,
+    "tengu_plan_mode_interview_phase": false
+  },
+  "firstStartTime": "2025-11-09T00:46:30.663Z",
+  "userID": "8b82e80ab3b7d8bd7773f881ac3475e2bcb1338c07ed37e4d7f3bcd3ebde63ac",
+  "sonnet45MigrationComplete": true,
+  "fallbackAvailableWarningThreshold": 0.5,
+  "oauthAccount": {
+    "accountUuid": "28ded309-b0a5-468f-b778-b11311df3e8a",
+    "emailAddress": "lilypily2025@gmail.com",
+    "organizationUuid": "501da6a2-9132-4f90-8e0e-7d27fa8d6511",
+    "displayName": "lily",
+    "organizationBillingType": "stripe_subscription"
+  },
+  "opus45MigrationComplete": true,
+  "opusProMigrationComplete": true,
+  "opusProMigrationTimestamp": 1769279336351,
+  "thinkingMigrationComplete": true,
+  "groveConfigCache": {
+    "28ded309-b0a5-468f-b778-b11311df3e8a": {
+      "grove_enabled": true,
+      "timestamp": 1769279337059
+    }
+  },
+  "s1mAccessCache": {
+    "501da6a2-9132-4f90-8e0e-7d27fa8d6511": {
+      "hasAccess": false,
+      "hasAccessNotAsDefault": false,
+      "timestamp": 1769282973751
+    }
+  }
+}

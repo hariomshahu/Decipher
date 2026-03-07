@@ -1,0 +1,83 @@
+EVIDENCE BRIEF: CLIMATE-RESILIENT HEALTH SYSTEMS
+================================================
+
+Prepared by: Rockefeller Foundation Global Health Team
+Date: November 2025
+
+EXECUTIVE SUMMARY
+-----------------
+This brief synthesizes evidence on building climate-resilient health systems and provides recommendations for policymakers and development partners. Climate change poses existential threats to health system functionality, requiring urgent adaptation investments.
+
+THE CHALLENGE
+-------------
+Health systems globally face unprecedented pressures from climate change:
+
+1. Infrastructure Vulnerability
+   - Extreme weather damages health facilities
+   - Power outages disrupt critical services
+   - Water scarcity compromises sanitation and infection control
+
+2. Workforce Impacts
+   - Healthcare workers experience heat stress and burnout
+   - Climate disasters displace health personnel
+   - Training gaps on climate-health linkages persist
+
+3. Supply Chain Disruptions
+   - Temperature-sensitive medicines face storage challenges
+   - Transport disruptions delay essential supplies
+   - Manufacturing facilities vulnerable to climate events
+
+EVIDENCE BASE
+-------------
+Recent studies demonstrate the scale of climate impacts on health systems:
+
+Study 1: WHO Multi-Country Assessment (2024)
+- 47% of health facilities in surveyed countries experienced climate-related disruptions
+- Average recovery time from climate events: 6.2 months
+- Economic losses estimated at $12.4 billion annually
+
+Study 2: Lancet Countdown on Health and Climate Change (2025)
+- Heat-related health worker productivity losses increased 15% since 2020
+- Climate-sensitive disease burden growing in 89% of countries
+- Health system adaptation funding gap: $38 billion annually
+
+Study 3: Foundation-Supported Research Initiative
+- Pilot climate-resilient facility designs reduced disruptions by 62%
+- Integrated early warning systems improved response times by 48%
+- Community health worker training on climate health improved detection rates
+
+RECOMMENDATIONS
+---------------
+Based on the evidence, we recommend:
+
+Priority 1: Infrastructure Investments
+- Retrofit existing facilities with climate-resilient features
+- Design new facilities to withstand projected climate scenarios
+- Install renewable energy with battery backup systems
+
+Priority 2: Workforce Development
+- Integrate climate-health into medical and nursing curricula
+- Provide in-service training on climate health threats
+- Support health worker well-being during climate events
+
+Priority 3: Supply Chain Resilience
+- Develop cold chain systems resistant to power outages
+- Establish regional stockpiles of essential medicines
+- Diversify supplier networks to reduce vulnerability
+
+Priority 4: Data and Monitoring
+- Establish climate-health surveillance systems
+- Track climate impacts on health system performance
+- Use predictive analytics for early warning
+
+FUNDING REQUIREMENTS
+--------------------
+Achieving climate-resilient health systems requires:
+- Annual investment: $45-60 billion globally
+- Priority regions: Sub-Saharan Africa, South Asia, Small Island States
+- Financing mechanisms: Climate funds, health budgets, development assistance
+
+CONCLUSION
+----------
+Building climate-resilient health systems is essential for protecting population health in a changing climate. Evidence supports specific interventions that can significantly reduce vulnerability. Urgent action is needed to close the adaptation funding gap and implement proven solutions at scale.
+

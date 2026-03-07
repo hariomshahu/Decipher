@@ -1,0 +1,2 @@
+WARNING: You are using pip version 21.3.1; however, version 25.3 is available.
+You should consider upgrading via the '/home/ec2-user/venv/bin/python3 -m pip install --upgrade pip' command.

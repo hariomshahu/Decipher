@@ -1,0 +1,213 @@
+WHO GUIDANCE FOR HEAT-HEALTH ACTION PLANS
+==========================================
+
+World Health Organization | Regional Office for Europe
+Updated 2025 Edition
+
+EXECUTIVE SUMMARY
+-----------------
+Extreme heat is a growing public health threat, causing thousands of deaths annually and straining health systems. This guidance provides a framework for developing and implementing heat-health action plans (HHAPs) that protect population health during heat events.
+
+Heat-related mortality has increased 68% globally since 2000, with projections indicating continued growth. Effective HHAPs can significantly reduce this burden through coordinated prevention and response.
+
+CORE ELEMENTS OF HEAT-HEALTH ACTION PLANS
+-----------------------------------------
+
+Element 1: Coordination and Governance
+Strong coordination structures are essential for effective heat-health response.
+
+Key Requirements:
+- Designated lead agency with clear mandate
+- Inter-agency coordination committee
+- Defined roles and responsibilities
+- Regular meetings and communication protocols
+- Legal/policy framework for action
+
+Best Practices:
+- Health ministry leadership with meteorological service partnership
+- Inclusion of emergency services, social services, urban planning
+- Formalized agreements and memoranda of understanding
+- Year-round coordination, intensified during heat season
+
+Element 2: Heat-Health Warning Systems
+Early warning enables timely protective action.
+
+Key Requirements:
+- Threshold-based alert levels (e.g., green, yellow, orange, red)
+- Integration of meteorological and health data
+- Predictive capabilities (48-72 hour forecast)
+- Rapid communication channels
+- Geographic specificity where possible
+
+Recommended Thresholds:
+- Based on local mortality data and temperature relationships
+- Consider humidity, duration, and nighttime temperatures
+- Adjust for acclimatization over the season
+- Account for vulnerable population thresholds
+
+Element 3: Information and Communication
+Effective communication saves lives.
+
+Key Requirements:
+- Pre-season awareness campaigns
+- Real-time alerts through multiple channels
+- Messages tailored to different audiences
+- Accessible formats (languages, literacy levels)
+- Evaluation of message effectiveness
+
+Target Audiences:
+- General public
+- Vulnerable populations (elderly, chronically ill)
+- Outdoor workers
+- Health care providers
+- Caregivers and social service workers
+
+Element 4: Reduction of Indoor Heat Exposure
+Many heat deaths occur indoors.
+
+Key Requirements:
+- Identification of high-risk buildings
+- Cooling center availability
+- Home visit programs for vulnerable persons
+- Building codes and urban planning standards
+- Support for air conditioning access
+
+Priority Interventions:
+- Cooling centers in accessible locations
+- Outreach to isolated elderly
+- Retrofitting of care facilities
+- Green infrastructure and urban cooling
+
+Element 5: Reduction of Outdoor Heat Exposure
+Outdoor activities carry significant risk during heat events.
+
+Key Requirements:
+- Guidance for outdoor workers
+- Event cancellation/modification protocols
+- Public space shading and cooling
+- Timing recommendations for activities
+- Enforcement mechanisms
+
+Sectors Requiring Attention:
+- Agriculture and construction
+- Sports and recreation
+- Outdoor events and gatherings
+- Transportation and delivery
+- Emergency services
+
+Element 6: Health System Preparedness
+Health systems must be ready for increased demand.
+
+Key Requirements:
+- Surge capacity planning
+- Heat illness treatment protocols
+- Medical supply stockpiling
+- Staff training and scheduling
+- Facility cooling assurance
+
+Preparedness Actions:
+- Review hospital capacity and cooling
+- Train emergency department staff
+- Stock oral rehydration supplies
+- Coordinate with ambulance services
+- Plan for potential power outages
+
+Element 7: Long-term Urban Planning
+Sustainable solutions require structural changes.
+
+Key Requirements:
+- Urban heat island mitigation
+- Green and blue infrastructure
+- Building energy efficiency
+- Transportation planning
+- Land use policies
+
+Key Interventions:
+- Tree planting and green spaces
+- Cool roofs and pavements
+- Water features and fountains
+- Building orientation and design
+- Public transit improvements
+
+Element 8: Real-time Surveillance
+Monitoring enables rapid response adjustment.
+
+Key Requirements:
+- Mortality surveillance (real-time where possible)
+- Emergency department monitoring
+- Ambulance call tracking
+- Syndromic surveillance
+- Social service utilization data
+
+Indicators to Track:
+- Heat-related deaths and illnesses
+- Emergency service calls
+- Hospital admissions
+- Cooling center utilization
+- Outreach contacts
+
+IMPLEMENTATION GUIDANCE
+-----------------------
+
+Phase 1: Assessment and Planning (Months 1-6)
+- Analyze local heat-health burden
+- Map vulnerable populations
+- Assess current capacities
+- Engage stakeholders
+- Draft action plan
+
+Phase 2: Capacity Building (Months 7-12)
+- Establish coordination structures
+- Develop warning systems
+- Train responders
+- Prepare communication materials
+- Test systems with exercises
+
+Phase 3: Implementation (Ongoing)
+- Activate plan during heat season
+- Monitor and adjust in real-time
+- Document actions and outcomes
+- Conduct after-action reviews
+- Update plan annually
+
+VULNERABLE POPULATIONS
+----------------------
+Heat-health action plans must prioritize vulnerable groups:
+
+High-Risk Groups:
+- Elderly persons (65+)
+- Infants and young children
+- People with chronic diseases
+- Mentally ill individuals
+- Socially isolated persons
+- Outdoor workers
+- Homeless populations
+- Low-income households
+
+Targeting Strategies:
+- Registries of vulnerable persons
+- Proactive outreach during events
+- Partnerships with social services
+- Community-based monitoring
+- Accessible cooling options
+
+EVALUATION
+----------
+Regular evaluation improves plan effectiveness:
+
+Process Evaluation:
+- Were plan elements activated?
+- Did coordination function?
+- Were populations reached?
+- What barriers emerged?
+
+Outcome Evaluation:
+- Heat-related mortality trends
+- Morbidity indicators
+- Health system impacts
+- Equity of outcomes
+
+CONCLUSION
+----------
+Heat-health action plans are essential tools for protecting population health from extreme heat. Effective plans require strong coordination, early warning systems, targeted interventions for vulnerable populations, and health system preparedness. With climate change increasing heat exposure, investing in HHAPs is a critical adaptation priority.
+

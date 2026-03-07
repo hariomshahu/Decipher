@@ -1,9 +1,21 @@
 const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 
 let getAuthToken = null;
+let onAuthExpired = null;
 
 export function setAuthTokenGetter(getter) {
   getAuthToken = getter;
+}
+
+export function setOnAuthExpired(callback) {
+  onAuthExpired = callback;
+}
+
+function handleResponseStatus(response) {
+  if (response.status === 401 && onAuthExpired) {
+    onAuthExpired();
+  }
+  return response;
 }
 
 async function getAuthHeaders() {
@@ -37,11 +49,13 @@ export async function uploadFile(file) {
     }
   }
 
-  const response = await fetch(`${API_BASE_URL}/api/chat/upload`, {
-    method: 'POST',
-    headers,
-    body: formData,
-  });
+  const response = handleResponseStatus(
+    await fetch(`${API_BASE_URL}/api/chat/upload`, {
+      method: 'POST',
+      headers,
+      body: formData,
+    })
+  );
 
   return await response.json();
 }
@@ -49,23 +63,24 @@ export async function uploadFile(file) {
 export async function streamChatMessage(message, history, files, onEvent) {
   const headers = await getAuthHeaders();
 
-  const response = await fetch(`${API_BASE_URL}/api/chat/stream`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      query: message,
-      history,
-      uploaded_files: files.map(f => ({
-        id: f.id,
-        filename: f.filename,
-        user_id: f.user_id || 'anonymous',
-      })),
-    }),
-  });
+  const response = handleResponseStatus(
+    await fetch(`${API_BASE_URL}/api/chat/stream`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        query: message,
+        history,
+        uploaded_files: files.map(f => ({
+          id: f.id,
+          filename: f.filename,
+          user_id: f.user_id || 'anonymous',
+        })),
+      }),
+    })
+  );
 
   if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Chat request failed: ${errorText}`);
+    throw new Error(`Chat request failed (${response.status})`);
   }
 
   const reader = response.body.getReader();
