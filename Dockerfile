@@ -1,13 +1,13 @@
 # Stage 1: Build frontend
 FROM node:20-alpine AS frontend-build
 WORKDIR /app/frontend
-COPY frontend/package*.json ./
+COPY frontend-v2/package*.json ./
 RUN npm ci --production=false
-COPY frontend/ .
+COPY frontend-v2/ .
 RUN npm run build
 
 # Stage 2: Production image
-FROM python:3.9-slim
+FROM python:3.11-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     nginx \
@@ -32,6 +32,6 @@ RUN mkdir -p /var/log/supervisor /var/log/nginx /app/logs
 EXPOSE 80
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-    CMD curl -f http://localhost/health || exit 1
+    CMD curl -f http://localhost/api/health || exit 1
 
 CMD ["supervisord", "-n", "-c", "/etc/supervisor/conf.d/supervisord.conf"]
