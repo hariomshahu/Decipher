@@ -126,8 +126,8 @@ export default function MessageBubble({ message, statusSteps, isActiveLoading })
   if (message.role === 'user') {
     return (
       <div className="flex justify-end animate-fade-in">
-        <div className="max-w-[680px] bg-gray-800 text-white rounded-2xl px-4 py-3">
-          <p className="text-[15px] leading-[1.6] whitespace-pre-wrap">{message.content}</p>
+        <div className="max-w-[680px] rounded-2xl px-4 py-3" style={{ backgroundColor: '#E9E9E980' }}>
+          <p className="text-[15px] leading-[1.6] text-gray-900 whitespace-pre-wrap">{message.content}</p>
         </div>
       </div>
     )
@@ -136,7 +136,7 @@ export default function MessageBubble({ message, statusSteps, isActiveLoading })
   // Assistant message
   return (
     <div className="flex justify-start animate-fade-in">
-      <div className="max-w-[680px] w-full">
+      <div className="max-w-[680px] w-full rounded-2xl px-4 py-3" style={{ backgroundColor: '#F6F5F8' }}>
         {statusSteps?.length > 0 && (
           <StatusSteps steps={statusSteps} isActive={isActiveLoading} />
         )}
