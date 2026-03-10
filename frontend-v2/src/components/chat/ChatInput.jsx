@@ -2,8 +2,20 @@ import { useState, useRef, useEffect } from 'react'
 
 export default function ChatInput({ onSend, onFileUpload, isLoading, isUploading, uploadedFiles, onRemoveFile }) {
   const [input, setInput] = useState('')
+  const [showDocInfo, setShowDocInfo] = useState(false)
   const textareaRef = useRef(null)
   const fileInputRef = useRef(null)
+  const infoRef = useRef(null)
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (infoRef.current && !infoRef.current.contains(e.target)) {
+        setShowDocInfo(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
 
   useEffect(() => {
     if (!textareaRef.current) return
@@ -83,19 +95,43 @@ export default function ChatInput({ onSend, onFileUpload, isLoading, isUploading
           {/* Bottom bar inside input */}
           <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 pb-2.5">
             <div className="flex items-center gap-1">
-              {/* Emoji placeholder */}
-              <button
-                type="button"
-                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-500 hover:bg-gray-50 transition-colors"
-                title="Emoji"
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="10"/>
-                  <path d="M8 14s1.5 2 4 2 4-2 4-2"/>
-                  <line x1="9" y1="9" x2="9.01" y2="9"/>
-                  <line x1="15" y1="9" x2="15.01" y2="9"/>
-                </svg>
-              </button>
+              {/* Document info */}
+              <div className="relative" ref={infoRef}>
+                <button
+                  type="button"
+                  onClick={() => setShowDocInfo((v) => !v)}
+                  className="p-1.5 rounded-lg text-gray-400 hover:text-gray-500 hover:bg-gray-50 transition-colors"
+                  title="Uploaded documents info"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="12" y1="16" x2="12" y2="12"/>
+                    <line x1="12" y1="8" x2="12.01" y2="8"/>
+                  </svg>
+                </button>
+
+                {showDocInfo && (
+                  <div className="absolute bottom-full left-0 mb-2 w-64 bg-white border border-gray-200 rounded-xl shadow-lg p-3 z-50">
+                    <p className="text-xs font-medium text-gray-700 mb-2">Uploaded Documents</p>
+                    {uploadedFiles.length === 0 ? (
+                      <p className="text-xs text-gray-400">No documents uploaded yet. Use the attachment button to upload PDF, DOCX, or TXT files.</p>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {uploadedFiles.map((file, idx) => (
+                          <li key={file.id || idx} className="flex items-center gap-2 text-xs text-gray-600">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
+                              <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
+                              <polyline points="14 2 14 8 20 8"/>
+                            </svg>
+                            <span className="truncate">{file.filename}</span>
+                            {file.num_pages && <span className="text-gray-400 shrink-0">({file.num_pages}p)</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* Attachment */}
               <input
@@ -150,10 +186,6 @@ export default function ChatInput({ onSend, onFileUpload, isLoading, isUploading
         </div>
       </form>
 
-      {/* Footer */}
-      <p className="text-center text-[11px] text-gray-400 mt-2.5">
-        Decipher Terms and the Decipher Privacy Policy apply. Decipher can make mistakes, so double-check it.
-      </p>
     </div>
   )
 }

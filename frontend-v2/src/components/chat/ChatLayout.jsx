@@ -116,13 +116,7 @@ function FeaturePageWrapper({ children, activeFeature, onSelectFeature }) {
 import FeatureDropdown from '../shared/FeatureDropdown'
 
 function DecipherLogo({ size = 24 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <circle cx="16" cy="16" r="14" stroke="#00A17D" strokeWidth="2" fill="#00A17D" fillOpacity="0.08"/>
-      <path d="M11 11.5C11 10.672 11.672 10 12.5 10H15C18.314 10 21 12.686 21 16C21 19.314 18.314 22 15 22H12.5C11.672 22 11 21.328 11 20.5V11.5Z" stroke="#00A17D" strokeWidth="1.8" fill="none"/>
-      <circle cx="16" cy="16" r="2.5" fill="#00A17D"/>
-    </svg>
-  )
+  return <img src="/Decipher_fav_icon.svg" alt="DECipher" width={size} height={size} />
 }
 
 function AppHeader({ activeFeature, onSelectFeature }) {
