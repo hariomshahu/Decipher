@@ -68,6 +68,7 @@ resource "aws_ecs_task_definition" "app" {
         { name = "MAX_FILES_TO_PROCESS", value = "0" },
         { name = "S3_TRACKER_KEY", value = "index_tracker/processed_files.json" },
         { name = "USE_NEW_MEL_GENERATION", value = "false" },
+        { name = "CONVERSATIONS_TABLE", value = aws_dynamodb_table.conversations.name },
       ]
 
       logConfiguration = {

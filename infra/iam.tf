@@ -74,6 +74,32 @@ resource "aws_iam_role_policy" "task_s3_access" {
   })
 }
 
+resource "aws_iam_role_policy" "task_dynamodb_access" {
+  name = "${var.app_name}-${var.environment}-dynamodb-access"
+  role = aws_iam_role.ecs_task.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem",
+          "dynamodb:DeleteItem",
+          "dynamodb:Query",
+          "dynamodb:Scan"
+        ]
+        Resource = [
+          aws_dynamodb_table.conversations.arn,
+          "${aws_dynamodb_table.conversations.arn}/index/*"
+        ]
+      }
+    ]
+  })
+}
+
 resource "aws_iam_role_policy" "task_bedrock_access" {
   name = "${var.app_name}-${var.environment}-bedrock-access"
   role = aws_iam_role.ecs_task.id
