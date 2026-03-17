@@ -102,9 +102,25 @@ async def stream(
     body: ChatStreamRequest,
     user: dict | None = Depends(optional_auth),
 ):
+    user_id = (user or {}).get("user_id")
+    req_query = body.query
+    req_conv_id = body.conversation_id
+
     def event_generator():
         try:
             uploaded_files_raw = [uf.model_dump() for uf in body.uploaded_files]
+
+            if user_id and not req_conv_id:
+                try:
+                    from app.routers.conversations import create_conversation_for_stream
+                    title = req_query[:100] if req_query else "New Chat"
+                    new_id = create_conversation_for_stream(user_id, title)
+                    if new_id:
+                        yield f"data: {json.dumps({'type': 'conversation_id', 'conversation_id': new_id})}\n\n"
+                except Exception as _e:
+                    sys.stderr.write(f"[stream] conversation create failed: {_e}\n")
+                    sys.stderr.flush()
+
             for event in generate_chat_events(
                 query=body.query,
                 history=body.history,
@@ -115,4 +131,43 @@ async def stream(
             sys.stderr.write(f"[stream] error: {e}\n")
             yield f"data: {json.dumps({'type': 'error', 'message': 'An internal error occurred'})}\n\n"
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    def _generate_and_save():
+        captured_answer = None
+        captured_sources = []
+        conv_id = req_conv_id
+
+        for chunk in event_generator():
+            yield chunk
+            try:
+                if not chunk.startswith("data: "):
+                    continue
+                evt = json.loads(chunk[6:].strip())
+                etype = evt.get("type")
+                if etype == "conversation_id":
+                    conv_id = evt.get("conversation_id")
+                elif etype == "answer":
+                    captured_answer = evt.get("content", "")
+                    captured_sources = evt.get("sources", [])
+                elif etype == "done":
+                    if not conv_id or not user_id:
+                        continue
+                    if captured_answer is not None:
+                        try:
+                            from app.routers.conversations import save_conversation_exchange
+                            save_conversation_exchange(
+                                user_id=user_id,
+                                conversation_id=conv_id,
+                                user_message={"role": "user", "content": req_query},
+                                assistant_message={
+                                    "role": "assistant",
+                                    "content": captured_answer,
+                                    "sources": captured_sources,
+                                },
+                            )
+                        except Exception as save_err:
+                            sys.stderr.write(f"[stream] conversation save failed: {save_err}\n")
+                            sys.stderr.flush()
+            except (json.JSONDecodeError, KeyError):
+                pass
+
+    return StreamingResponse(_generate_and_save(), media_type="text/event-stream")

@@ -13,6 +13,7 @@ class ChatStreamRequest(BaseModel):
     query: str
     history: list[dict] = []
     uploaded_files: list[UploadedFileRef] = []
+    conversation_id: str | None = None
 
 
 class FileInfo(BaseModel):
