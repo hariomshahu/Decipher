@@ -113,6 +113,16 @@ try:
 except Exception as e:
     print(f"Warning: Evidence Tracing API not available: {e}")
 
+# Import and register Conversation History routes
+CONVERSATIONS_ENABLED = False
+try:
+    from conversation_api import register_conversation_routes
+    register_conversation_routes(app)
+    CONVERSATIONS_ENABLED = True
+    print("✅ Conversation History API enabled")
+except Exception as e:
+    print(f"Warning: Conversation History API not available: {e}")
+
 # Initialize S3 client
 s3_client = boto3.client('s3', region_name=os.getenv('AWS_REGION', 'eu-north-1'))
 S3_BUCKET = os.getenv('S3_BUCKET')
@@ -170,6 +180,7 @@ def health_check():
         'service': 'Decipher API',
         'modules': {
             'chat': CHAT_ENABLED,
+            'conversations': CONVERSATIONS_ENABLED,
             'decfinder': DECFINDER_ENABLED,
             'mel_agent': MEL_AGENT_ENABLED,
             'far_agent': FAR_AGENT_ENABLED,
@@ -251,6 +262,15 @@ if __name__ == '__main__':
         print("  - POST   /api/evidence/projects/<id>/comparison    Generate comparison")
         print("  - POST   /api/evidence/projects/<id>/export        Export data")
         print("  - GET    /api/evidence/health                      Health check")
+
+    if CONVERSATIONS_ENABLED:
+        print("\n💬 Conversation History Endpoints:")
+        print("  - GET    /api/conversations              List conversations")
+        print("  - POST   /api/conversations              Create conversation")
+        print("  - GET    /api/conversations/<id>          Get conversation with messages")
+        print("  - PUT    /api/conversations/<id>          Rename conversation")
+        print("  - DELETE /api/conversations/<id>          Delete conversation")
+        print("  - POST   /api/conversations/<id>/messages Append messages")
 
     print("\n📈 Other Endpoints:")
     print("  - GET  /api/stats            Metadata statistics")

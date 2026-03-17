@@ -31,3 +31,4 @@ tqdm==4.67.1
 psutil==7.2.2
 slowapi
 eval_type_backport
+python-ulid

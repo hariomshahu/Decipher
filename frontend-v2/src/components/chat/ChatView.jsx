@@ -6,7 +6,9 @@ import FeatureDropdown from '../shared/FeatureDropdown'
 import jsPDF from 'jspdf'
 
 function DecipherLogo({ size = 24 }) {
-  return <img src="/Decipher_fav_icon.svg" alt="DECipher" width={size} height={size} />
+  return (
+    <img src="/Decipher_fav_icon.svg" alt="DECipher" width={size} height={size} />
+  )
 }
 
 function TitleDropdown({ title, onDownloadLast, onDownloadAll, onRename, onDelete }) {
@@ -34,12 +36,12 @@ function TitleDropdown({ title, onDownloadLast, onDownloadAll, onRename, onDelet
       </button>
 
       {open && (
-        <div className="absolute top-full mt-2 w-72 bg-white rounded-2xl shadow-lg border border-gray-100 p-2 z-50" style={{ left: '50%', marginLeft: '-9rem', animation: 'fade-in 0.3s ease-out' }}>
+        <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 w-56 bg-white rounded-xl shadow-lg border border-gray-100 py-1.5 z-50 animate-fade-in">
           <button
             onClick={() => { onDownloadLast(); setOpen(false) }}
-            className="w-full flex items-center gap-3 px-3 py-3 text-sm text-gray-800 rounded-xl transition-colors hover:[background-color:#F6F5F8]"
+            className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
@@ -48,9 +50,9 @@ function TitleDropdown({ title, onDownloadLast, onDownloadAll, onRename, onDelet
           </button>
           <button
             onClick={() => { onDownloadAll(); setOpen(false) }}
-            className="w-full flex items-center gap-3 px-3 py-3 text-sm text-gray-800 rounded-xl transition-colors hover:[background-color:#F6F5F8]"
+            className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
               <polyline points="14 2 14 8 20 8"/>
               <line x1="16" y1="13" x2="8" y2="13"/>
@@ -59,11 +61,12 @@ function TitleDropdown({ title, onDownloadLast, onDownloadAll, onRename, onDelet
             </svg>
             Download Full Conversation
           </button>
+          <div className="border-t border-gray-100 my-1" />
           <button
             onClick={() => { onRename(); setOpen(false) }}
-            className="w-full flex items-center gap-3 px-3 py-3 text-sm text-gray-800 rounded-xl transition-colors hover:[background-color:#F6F5F8]"
+            className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 20h9"/>
               <path d="M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/>
             </svg>
@@ -71,9 +74,9 @@ function TitleDropdown({ title, onDownloadLast, onDownloadAll, onRename, onDelet
           </button>
           <button
             onClick={() => { onDelete(); setOpen(false) }}
-            className="w-full flex items-center gap-3 px-3 py-3 text-sm text-gray-800 rounded-xl transition-colors hover:[background-color:#F6F5F8]"
+            className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors"
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="3 6 5 6 21 6"/>
               <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/>
               <line x1="10" y1="11" x2="10" y2="17"/>
@@ -123,7 +126,20 @@ function FollowUpQuestions({ questions, onSelect }) {
   )
 }
 
-export default function ChatView({ conversationId, title, onTitleUpdate, sidebarOpen, onToggleSidebar, activeFeature = 'chat', onSelectFeature }) {
+export default function ChatView({
+  conversationId,
+  initialMessages,
+  conversationLoading,
+  title,
+  onTitleUpdate,
+  sidebarOpen,
+  onToggleSidebar,
+  activeFeature = 'chat',
+  onSelectFeature,
+  onConversationCreated,
+  onRenameConversation,
+  onDeleteConversation,
+}) {
   const [messages, setMessages] = useState([])
   const [isLoading, setIsLoading] = useState(false)
   const [statusSteps, setStatusSteps] = useState([])
@@ -132,19 +148,43 @@ export default function ChatView({ conversationId, title, onTitleUpdate, sidebar
   const [isUploading, setIsUploading] = useState(false)
   const messagesEndRef = useRef(null)
   const currentMsgIdRef = useRef(null)
+  const activeConvIdRef = useRef(conversationId)
+  const isStreamingRef = useRef(false)
 
-  const scrollToBottom = useCallback(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [])
-
+  // Load initial messages when opening an existing conversation
   useEffect(() => {
-    setMessages([])
+    // If we're mid-stream and the conversationId just got assigned
+    // (from the backend creating a new conversation), do NOT reset messages.
+    if (isStreamingRef.current) {
+      activeConvIdRef.current = conversationId
+      return
+    }
+
+    if (initialMessages && initialMessages.length > 0) {
+      const loaded = initialMessages.map((msg, idx) => ({
+        role: msg.role,
+        content: msg.content,
+        timestamp: msg.timestamp ? new Date(msg.timestamp) : new Date(),
+        id: msg.role === 'user' ? `loaded-${idx}` : undefined,
+        relatedMessageId: msg.role === 'assistant' ? `loaded-${idx - 1}` : undefined,
+        sources: msg.sources || [],
+        followupQuestions: msg.followupQuestions || [],
+      }))
+      setMessages(loaded)
+    } else {
+      setMessages([])
+    }
     setStatusSteps([])
     setStatusStepsByMessage({})
     setUploadedFiles([])
     setIsLoading(false)
     currentMsgIdRef.current = null
-  }, [conversationId])
+    activeConvIdRef.current = conversationId
+  }, [conversationId, initialMessages])
+
+  const scrollToBottom = useCallback(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [])
 
   useEffect(() => {
     if (messages.length > 0 || statusSteps.length > 0) {
@@ -208,6 +248,7 @@ export default function ChatView({ conversationId, title, onTitleUpdate, sidebar
 
     setMessages(prev => [...prev, userMessage])
     setIsLoading(true)
+    isStreamingRef.current = true
     setStatusSteps([])
     setStatusStepsByMessage(prev => ({ ...prev, [msgId]: [] }))
 
@@ -221,7 +262,13 @@ export default function ChatView({ conversationId, title, onTitleUpdate, sidebar
 
     try {
       await streamChatMessage(text, conversationHistory, uploadedFiles, (event) => {
-        if (event.type === 'status') {
+        if (event.type === 'conversation_id') {
+          activeConvIdRef.current = event.conversation_id
+          const convTitle = text.length > 50 ? text.substring(0, 50) + '...' : text
+          if (onConversationCreated) {
+            onConversationCreated(event.conversation_id, convTitle)
+          }
+        } else if (event.type === 'status') {
           const id = currentMsgIdRef.current
           setStatusSteps(prev => prev.includes(event.message) ? prev : [...prev, event.message])
           if (id) {
@@ -260,11 +307,13 @@ export default function ChatView({ conversationId, title, onTitleUpdate, sidebar
           }])
           setStatusSteps([])
           setIsLoading(false)
+          isStreamingRef.current = false
         } else if (event.type === 'done') {
           setIsLoading(false)
           setStatusSteps([])
+          isStreamingRef.current = false
         }
-      })
+      }, activeConvIdRef.current)
     } catch (err) {
       setMessages(prev => [...prev, {
         role: 'error',
@@ -273,6 +322,7 @@ export default function ChatView({ conversationId, title, onTitleUpdate, sidebar
       }])
       setIsLoading(false)
       setStatusSteps([])
+      isStreamingRef.current = false
     }
   }
 
@@ -351,7 +401,7 @@ export default function ChatView({ conversationId, title, onTitleUpdate, sidebar
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
-      <header className="relative z-50 flex items-center px-4 h-14 border-b border-gray-100 shrink-0" style={{ backgroundColor: '#F6F5F8' }}>
+      <header className="relative flex items-center px-4 h-14 border-b border-gray-100 shrink-0">
         {/* Left: logo + feature dropdown */}
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
@@ -371,12 +421,19 @@ export default function ChatView({ conversationId, title, onTitleUpdate, sidebar
               onDownloadAll={() => downloadPDF(false)}
               onRename={() => {
                 const newTitle = prompt('Rename conversation:', title)
-                if (newTitle?.trim()) onTitleUpdate(newTitle.trim())
+                if (newTitle?.trim() && activeConvIdRef.current) {
+                  onTitleUpdate(newTitle.trim())
+                  onRenameConversation?.(activeConvIdRef.current, newTitle.trim())
+                }
               }}
               onDelete={() => {
                 if (confirm('Delete this conversation?')) {
-                  setMessages([])
-                  onTitleUpdate(null)
+                  if (activeConvIdRef.current) {
+                    onDeleteConversation?.(activeConvIdRef.current)
+                  } else {
+                    setMessages([])
+                    onTitleUpdate(null)
+                  }
                 }
               }}
             />
@@ -392,14 +449,30 @@ export default function ChatView({ conversationId, title, onTitleUpdate, sidebar
         </button>
       </header>
 
-      {!hasMessages ? (
-        /* Empty state: logo + text + input centered together */
-        <div className="flex-1 flex flex-col items-center justify-center">
-          <div className="flex items-center mb-6">
-            <DecipherLogo size={40} />
-            <h2 className="text-lg font-medium text-gray-900 ml-3">Find the answer, skip the search</h2>
+      {conversationLoading ? (
+        /* Loading skeleton while fetching conversation */
+        <div className="flex-1 overflow-y-auto scrollbar-thin">
+          <div className="max-w-[720px] mx-auto px-4 py-6 space-y-6 animate-pulse">
+            {[...Array(3)].map((_, i) => (
+              <div key={i} className="space-y-4">
+                <div className="flex justify-end"><div className="h-10 w-52 bg-gray-100 rounded-2xl" /></div>
+                <div className="space-y-2.5">
+                  <div className="h-4 bg-gray-100 rounded w-full" />
+                  <div className="h-4 bg-gray-100 rounded w-5/6" />
+                  <div className="h-4 bg-gray-100 rounded w-3/4" />
+                </div>
+              </div>
+            ))}
           </div>
-          <div className="w-full">
+        </div>
+      ) : !hasMessages ? (
+        /* Empty state: logo + tagline + input centered together */
+        <div className="flex-1 flex flex-col items-center justify-center">
+          <div className="flex items-center gap-2 mb-6">
+            <DecipherLogo size={40} />
+            <h2 className="text-lg font-medium text-gray-900">Find the answer, skip the search</h2>
+          </div>
+          <div className="w-full max-w-[680px] px-4">
             <ChatInput
               onSend={handleSend}
               onFileUpload={handleFileUpload}
@@ -412,58 +485,50 @@ export default function ChatView({ conversationId, title, onTitleUpdate, sidebar
         </div>
       ) : (
         <>
-          {/* Messages area */}
-          <div className="relative flex-1 overflow-hidden">
-            <div className="h-full overflow-y-auto scrollbar-thin">
-              <div className="max-w-[720px] mx-auto px-4 py-6 space-y-5">
-                {messages.map((msg, idx) => {
-                  const msgId = msg.id || msg.relatedMessageId
-                  const steps = msgId ? statusStepsByMessage[msgId] : null
-                  const isCurrentUser = msg.role === 'user' && msg.id === currentMsgIdRef.current
-                  const showActiveSteps = isCurrentUser && isLoading && statusSteps.length > 0
+          {/* Message list */}
+          <div className="flex-1 overflow-y-auto scrollbar-thin">
+            <div className="max-w-[720px] mx-auto px-4 py-6 space-y-5">
+              {messages.map((msg, idx) => {
+                const msgId = msg.id || msg.relatedMessageId
+                const steps = msgId ? statusStepsByMessage[msgId] : null
+                const isCurrentUser = msg.role === 'user' && msg.id === currentMsgIdRef.current
+                const showActiveSteps = isCurrentUser && isLoading && statusSteps.length > 0
 
-                  return (
-                    <div key={idx}>
-                      <MessageBubble
-                        message={msg}
-                        statusSteps={msg.role === 'assistant' ? steps : null}
-                        isActiveLoading={false}
-                      />
+                return (
+                  <div key={idx}>
+                    <MessageBubble
+                      message={msg}
+                      statusSteps={msg.role === 'assistant' ? steps : null}
+                      isActiveLoading={false}
+                    />
 
-                      {showActiveSteps && (
-                        <div className="mt-3">
-                          <MessageBubble
-                            message={{ role: 'assistant', content: '' }}
-                            statusSteps={statusSteps}
-                            isActiveLoading={true}
-                          />
-                        </div>
-                      )}
-
-                      {msg.role === 'assistant' && msg.followupQuestions?.length > 0 && (
-                        <FollowUpQuestions
-                          questions={msg.followupQuestions}
-                          onSelect={(q) => handleSend(q)}
+                    {showActiveSteps && (
+                      <div className="mt-3">
+                        <MessageBubble
+                          message={{ role: 'assistant', content: '' }}
+                          statusSteps={statusSteps}
+                          isActiveLoading={true}
                         />
-                      )}
-                    </div>
-                  )
-                })}
+                      </div>
+                    )}
 
-                {isLoading && statusSteps.length === 0 && <LoadingDots />}
+                    {msg.role === 'assistant' && msg.followupQuestions?.length > 0 && (
+                      <FollowUpQuestions
+                        questions={msg.followupQuestions}
+                        onSelect={(q) => handleSend(q)}
+                      />
+                    )}
+                  </div>
+                )
+              })}
 
-                <div ref={messagesEndRef} />
-              </div>
+              {isLoading && statusSteps.length === 0 && <LoadingDots />}
+
+              <div ref={messagesEndRef} />
             </div>
-
-            {/* Fade overlay at bottom of messages */}
-            <div
-              className="pointer-events-none absolute bottom-0 left-0 right-0 h-16"
-              style={{ background: 'linear-gradient(to bottom, transparent, #F6F5F8)' }}
-            />
           </div>
 
-          {/* Input pinned to bottom */}
+          {/* Input pinned to bottom when conversation is active */}
           <div className="shrink-0 pt-2 pb-1">
             <ChatInput
               onSend={handleSend}
@@ -476,11 +541,6 @@ export default function ChatView({ conversationId, title, onTitleUpdate, sidebar
           </div>
         </>
       )}
-
-      {/* Footer */}
-      <p className="shrink-0 text-center text-[11px] text-gray-400 py-2.5">
-        Decipher Terms and the Decipher Privacy Policy apply. Decipher can make mistakes, so double-check it.
-      </p>
     </div>
   )
 }

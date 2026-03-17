@@ -479,6 +479,7 @@ def chat_upload_file(app):
 def chat_stream(app):
     """Streaming chat endpoint with SSE"""
     @app.route('/api/chat/stream', methods=['POST'])
+    @optional_auth
     def stream_chat():
         def generate():
             try:
@@ -486,6 +487,19 @@ def chat_stream(app):
                 query = data.get('query', '')
                 history = data.get('history', [])
                 uploaded_files_raw = data.get('uploaded_files', [])
+
+                # If authenticated and no conversation_id provided, create one
+                _stream_user_id = getattr(g, 'user_id', None)
+                if _stream_user_id and not data.get('conversation_id'):
+                    try:
+                        from conversation_api import create_conversation_for_stream
+                        title = query[:100] if query else "New Chat"
+                        new_id = create_conversation_for_stream(_stream_user_id, title)
+                        if new_id:
+                            yield f"data: {json.dumps({'type': 'conversation_id', 'conversation_id': new_id})}\n\n"
+                    except Exception as _e:
+                        sys.stderr.write(f"[stream] conversation create failed: {_e}\n")
+                        sys.stderr.flush()
 
                 # Hydrate uploaded files from S3 — the frontend only sends id + filename
                 uploaded_files = []
@@ -1943,7 +1957,53 @@ Return ONLY a JSON array of exactly 3 questions, no other text:
             except Exception as e:
                 yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
 
-        return Response(stream_with_context(generate()), mimetype='text/event-stream')
+        _req_data = request.get_json(silent=True) or {}
+        _req_query = _req_data.get("query", "")
+        _req_conv_id = _req_data.get("conversation_id")
+        _req_user_id = getattr(g, "user_id", None)
+
+        def _generate_and_save():
+            """Wraps generate() to intercept answer events and persist to DynamoDB."""
+            captured_answer = None
+            captured_sources = []
+            conv_id = _req_conv_id
+            stream_user_id = _req_user_id
+
+            for chunk in generate():
+                yield chunk
+                if not chunk.startswith("data: "):
+                    continue
+                try:
+                    evt = json.loads(chunk[6:].strip())
+                except Exception:
+                    continue
+                etype = evt.get("type")
+                if etype == "conversation_id":
+                    conv_id = evt.get("conversation_id")
+                elif etype == "answer":
+                    captured_answer = evt.get("content", "")
+                    captured_sources = evt.get("sources", [])
+                elif etype == "done":
+                    if not conv_id or not stream_user_id:
+                        continue
+                    if captured_answer is not None:
+                        try:
+                            from conversation_api import save_conversation_exchange
+                            save_conversation_exchange(
+                                user_id=stream_user_id,
+                                conversation_id=conv_id,
+                                user_message={"role": "user", "content": _req_query},
+                                assistant_message={
+                                    "role": "assistant",
+                                    "content": captured_answer,
+                                    "sources": captured_sources,
+                                },
+                            )
+                        except Exception as save_err:
+                            sys.stderr.write(f"[stream] conversation save failed: {save_err}\n")
+                            sys.stderr.flush()
+
+        return Response(stream_with_context(_generate_and_save()), mimetype='text/event-stream')
 
 
 def register_chat_routes(app):

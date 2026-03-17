@@ -60,22 +60,25 @@ export async function uploadFile(file) {
   return await response.json();
 }
 
-export async function streamChatMessage(message, history, files, onEvent) {
+export async function streamChatMessage(message, history, files, onEvent, conversationId = null) {
   const headers = await getAuthHeaders();
+
+  const body = {
+    query: message,
+    history,
+    uploaded_files: files.map(f => ({
+      id: f.id,
+      filename: f.filename,
+      user_id: f.user_id || 'anonymous',
+    })),
+  }
+  if (conversationId) body.conversation_id = conversationId
 
   const response = handleResponseStatus(
     await fetch(`${API_BASE_URL}/api/chat/stream`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        query: message,
-        history,
-        uploaded_files: files.map(f => ({
-          id: f.id,
-          filename: f.filename,
-          user_id: f.user_id || 'anonymous',
-        })),
-      }),
+      body: JSON.stringify(body),
     })
   );
 
@@ -105,4 +108,70 @@ export async function streamChatMessage(message, history, files, onEvent) {
       }
     }
   }
+}
+
+// ─── Conversation History API ───
+
+export async function getConversations(query = '', limit = 50, lastKey = null) {
+  const headers = await getAuthHeaders();
+  const params = new URLSearchParams()
+  if (query) params.set('q', query)
+  if (limit) params.set('limit', String(limit))
+  if (lastKey) params.set('last_key', lastKey)
+
+  const qs = params.toString()
+  const response = handleResponseStatus(
+    await fetch(`${API_BASE_URL}/api/conversations${qs ? '?' + qs : ''}`, { headers })
+  );
+
+  if (response.status === 401) return { success: false, conversations: [] }
+  if (!response.ok) throw new Error(`Failed to load conversations (${response.status})`)
+  return await response.json()
+}
+
+export async function getConversation(id) {
+  const headers = await getAuthHeaders();
+  const response = handleResponseStatus(
+    await fetch(`${API_BASE_URL}/api/conversations/${id}`, { headers })
+  );
+  if (!response.ok) throw new Error(`Failed to load conversation (${response.status})`)
+  return await response.json()
+}
+
+export async function createConversation(title, messages = []) {
+  const headers = await getAuthHeaders();
+  const response = handleResponseStatus(
+    await fetch(`${API_BASE_URL}/api/conversations`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ title, messages }),
+    })
+  );
+  if (!response.ok) throw new Error(`Failed to create conversation (${response.status})`)
+  return await response.json()
+}
+
+export async function updateConversation(id, data) {
+  const headers = await getAuthHeaders();
+  const response = handleResponseStatus(
+    await fetch(`${API_BASE_URL}/api/conversations/${id}`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify(data),
+    })
+  );
+  if (!response.ok) throw new Error(`Failed to update conversation (${response.status})`)
+  return await response.json()
+}
+
+export async function deleteConversation(id) {
+  const headers = await getAuthHeaders();
+  const response = handleResponseStatus(
+    await fetch(`${API_BASE_URL}/api/conversations/${id}`, {
+      method: 'DELETE',
+      headers,
+    })
+  );
+  if (!response.ok) throw new Error(`Failed to delete conversation (${response.status})`)
+  return await response.json()
 }
