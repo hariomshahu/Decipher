@@ -38,3 +38,25 @@ output "acm_certificate_validation" {
     }
   }
 }
+
+# --- SES DNS records (add these to devme.ai DNS) ---
+
+output "ses_verification_token" {
+  description = "TXT record value -- add as TXT record for _amazonses.devme.ai"
+  value       = aws_ses_domain_identity.main.verification_token
+}
+
+output "ses_dkim_tokens" {
+  description = "DKIM CNAME records -- add 3 CNAMEs: <token>._domainkey.devme.ai -> <token>.dkim.amazonses.com"
+  value       = aws_ses_domain_dkim.main.dkim_tokens
+}
+
+output "cognito_user_pool_id" {
+  description = "Cognito User Pool ID"
+  value       = aws_cognito_user_pool.main.id
+}
+
+output "cognito_client_id" {
+  description = "Cognito App Client ID"
+  value       = aws_cognito_user_pool_client.web.id
+}
