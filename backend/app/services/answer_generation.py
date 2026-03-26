@@ -93,13 +93,13 @@ def _generate_uploaded_only(
     uploaded_files: list[dict],
     uploaded_content: list[str],
 ) -> Generator[SSE, None, None]:
-    yield {"type": "status", "message": "Knowledge base not relevant - using uploaded document only"}
+    yield {"type": "status", "message": "Analyzing..."}
 
     combined_content = "\n\n---\n\n".join(uploaded_content)
     _, _, history_text = manage_conversation_history(history, max_recent=5, max_tokens=1000)
     history_section = f"{history_text}\n\n" if history_text.strip() else ""
 
-    yield {"type": "status", "message": "Generating answer from uploaded document..."}
+    yield {"type": "status", "message": "Generating answer..."}
 
     answer_prompt = f"""{history_section}User Question: {query}
 
@@ -201,7 +201,7 @@ def generate_general_knowledge(
     history: list[dict],
     exclude_citations: bool,
 ) -> Generator[SSE, None, None]:
-    yield {"type": "status", "message": "Searching for relevant information..."}
+    yield {"type": "status", "message": "Searching..."}
 
     expanded_query = expand_general_knowledge_query(query, history)
 
@@ -212,11 +212,7 @@ def generate_general_knowledge(
 
     filters = extract_filters(expanded_query)
     fi = format_filters_info(filters)
-    if fi:
-        yield {"type": "status", "message": f"Extracted filters: {fi}"}
-
     chunks = hybrid_search(expanded_query, filters=filters, top_k=20)
-    yield {"type": "status", "message": f"Retrieved {len(chunks)} document chunks from RAG system"}
     yield {"type": "status", "message": "Generating answer..."}
 
     use_document_context = False
@@ -404,8 +400,7 @@ def generate_document_specific(
     if history and is_follow_up_query(query, history):
         expanded_query = expand_query_with_history(query, history)
 
-    # Step 1: Hybrid retrieval
-    yield {"type": "status", "message": "Searching across 100K+ documents..."}
+    yield {"type": "status", "message": "Searching..."}
     time.sleep(0.1)
 
     enhanced_query = expanded_query
@@ -420,21 +415,15 @@ def generate_document_specific(
 
     filters = extract_filters(expanded_query)
     fi = format_filters_info(filters)
-    if fi:
-        yield {"type": "status", "message": f"Extracted filters: {fi}"}
-    else:
-        yield {"type": "status", "message": "No specific filters extracted - searching all documents"}
-
     top_k_value = 200 if asking_for_more else 150
     chunks = hybrid_search(enhanced_query, filters=filters, top_k=top_k_value)
-    yield {"type": "status", "message": f"Retrieved {len(chunks)} document chunks from RAG system"}
 
     if not chunks and filters:
-        yield {"type": "status", "message": "Expanding search without filters..."}
+        yield {"type": "status", "message": "Broadening search..."}
         top_k_fb = 200 if asking_for_more else 150
         chunks = hybrid_search(query, filters=None, top_k=top_k_fb)
 
-    yield {"type": "status", "message": f"Found {len(chunks)} documents - analyzing relevance..."}
+    yield {"type": "status", "message": "Analyzing relevance..."}
 
     if not chunks:
         yield {
@@ -450,8 +439,7 @@ def generate_document_specific(
         yield {"type": "done"}
         return
 
-    # Step 2: AI relevance filtering
-    yield {"type": "status", "message": "AI evaluating document relevance..."}
+    yield {"type": "status", "message": "Evaluating results..."}
 
     _, _, history_context = manage_conversation_history(history, max_recent=5, max_tokens=1000)
     history_section = f"{history_context}\n\n" if history_context else ""
@@ -544,10 +532,7 @@ Format: {{"relevant_chunk_ids": [0, 1, 5, 7, ...]}}
         meta = c.get("metadata", {})
         unique_docs.add(meta.get("s3_key") or meta.get("title", "Unknown"))
 
-    yield {"type": "status", "message": f"AI analyzed {len(chunks)} chunks and selected {len(relevant_chunks)} relevant chunks from {len(unique_docs)} unique documents"}
-
-    # Step 3: Full document fetching decision
-    yield {"type": "status", "message": "Analyzing if full documents needed..."}
+    yield {"type": "status", "message": "Reading documents..."}
 
     chunks_for_decision = "\n\n".join(
         f"Chunk {i}: {c.get('text', '')[:300]}...\nSource: {c.get('metadata', {}).get('s3_key', 'unknown')}"
@@ -574,7 +559,7 @@ Only request full documents if chunks lack critical context. Return empty array 
         )
         s3_keys_needed = full_doc_data.get("full_doc_s3_keys", []) if isinstance(full_doc_data, dict) else []
         if s3_keys_needed:
-            yield {"type": "status", "message": f"Fetching {len(s3_keys_needed)} full documents..."}
+            yield {"type": "status", "message": "Retrieving documents..."}
             for sk in s3_keys_needed[:3]:
                 doc_text = fetch_full_document_from_s3(sk)
                 if doc_text:
@@ -583,8 +568,7 @@ Only request full documents if chunks lack critical context. Return empty array 
         sys.stderr.write(f"WARNING: Failed to parse full document request JSON: {e}\n")
         sys.stderr.flush()
 
-    # Step 4: Build context
-    yield {"type": "status", "message": "Building comprehensive context..."}
+    yield {"type": "status", "message": "Preparing response..."}
 
     MAX_CONTEXT_CHARS = 240000 * 4
     context_parts: list[str] = []
@@ -612,7 +596,7 @@ Only request full documents if chunks lack critical context. Return empty array 
 
     context = "\n\n---\n\n".join(context_parts)
     approx_tokens = current_chars // 4
-    yield {"type": "status", "message": f"Context ready (~{approx_tokens:,} tokens, {len(context_parts)} sources)"}
+    yield {"type": "status", "message": "Generating answer..."}
 
     # Build unique sources list
     unique_sources: dict[str, dict] = {}
@@ -894,7 +878,7 @@ def generate_chat_events(
     # Uploaded-file analysis (RAG decision)
     uploaded_files_present = bool(uploaded_files)
     if uploaded_files_present:
-        yield {"type": "status", "message": "Analyzing uploaded document..."}
+        yield {"type": "status", "message": "Analyzing..."}
 
         uploaded_content: list[str] = []
         uploaded_summaries: list[str] = []
@@ -912,7 +896,7 @@ def generate_chat_events(
             return
 
         combined_preview = "\n\n---\n\n".join(uploaded_summaries)
-        yield {"type": "status", "message": "Determining if knowledge base would be helpful..."}
+        yield {"type": "status", "message": "Searching..."}
 
         rag_decision_prompt = f"""You are analyzing an uploaded document to determine if searching a USAID knowledge base (containing 100K+ USAID documents, reports, evaluations, and program information) would be helpful for answering the user's question.
 
@@ -958,14 +942,14 @@ Return JSON only:
                 yield from _generate_uploaded_only(query, history, uploaded_files, uploaded_content)
                 return
             else:
-                yield {"type": "status", "message": "Knowledge base would be helpful - searching with uploaded document context..."}
+                yield {"type": "status", "message": "Searching..."}
         except Exception as e:
             sys.stderr.write(f"Error in RAG decision: {e}\n")
             sys.stderr.flush()
-            yield {"type": "status", "message": "Proceeding with knowledge base search..."}
+            yield {"type": "status", "message": "Searching..."}
 
     # Classify query
-    yield {"type": "status", "message": "Analyzing your question..."}
+    yield {"type": "status", "message": "Thinking..."}
     classification = classify_query(query, history)
 
     if classification == "CONVERSATIONAL":

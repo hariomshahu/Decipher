@@ -270,7 +270,7 @@ export default function ChatView({
           }
         } else if (event.type === 'status') {
           const id = currentMsgIdRef.current
-          setStatusSteps(prev => prev.includes(event.message) ? prev : [...prev, event.message])
+          setStatusSteps([event.message])
           if (id) {
             setStatusStepsByMessage(prev => {
               const current = prev[id] || []
@@ -498,7 +498,7 @@ export default function ChatView({
                   <div key={idx}>
                     <MessageBubble
                       message={msg}
-                      statusSteps={msg.role === 'assistant' ? steps : null}
+                      statusSteps={null}
                       isActiveLoading={false}
                     />
 

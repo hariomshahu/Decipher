@@ -579,7 +579,7 @@ def chat_stream(app):
                 
                 # If uploaded files are present, analyze them to determine if RAG would be helpful
                 if uploaded_files_present:
-                    yield f"data: {json.dumps({'type': 'status', 'message': 'Analyzing uploaded document...'})}\n\n"
+                    yield f"data: {json.dumps({'type': 'status', 'message': 'Analyzing...'})}\n\n"
                     
                     # Combine all uploaded file content (truncate for analysis)
                     uploaded_content = []
@@ -602,7 +602,7 @@ def chat_stream(app):
                     combined_preview = "\n\n---\n\n".join(uploaded_summaries)
                     
                     # AI decides if RAG knowledge base would be helpful
-                    yield f"data: {json.dumps({'type': 'status', 'message': 'Determining if knowledge base would be helpful...'})}\n\n"
+                    yield f"data: {json.dumps({'type': 'status', 'message': 'Searching...'})}\n\n"
                     
                     rag_decision_prompt = f"""You are analyzing an uploaded document to determine if searching a USAID knowledge base (containing 100K+ USAID documents, reports, evaluations, and program information) would be helpful for answering the user's question.
 
@@ -666,7 +666,7 @@ Examples:
                         
                         if not rag_helpful:
                             # RAG not helpful - use only uploaded file
-                            yield f"data: {json.dumps({'type': 'status', 'message': 'Knowledge base not relevant - using uploaded document only'})}\n\n"
+                            yield f"data: {json.dumps({'type': 'status', 'message': 'Analyzing...'})}\n\n"
                             
                             combined_content = "\n\n---\n\n".join(uploaded_content)
                             
@@ -676,7 +676,7 @@ Examples:
                             )
                             history_section = f"{history_text}\n\n" if history_text.strip() else ""
                             
-                            yield f"data: {json.dumps({'type': 'status', 'message': 'Generating answer from uploaded document...'})}\n\n"
+                            yield f"data: {json.dumps({'type': 'status', 'message': 'Generating answer...'})}\n\n"
                             
                             # Generate answer from uploaded file only
                             answer_prompt = f"""{history_section}User Question: {query}
@@ -748,16 +748,16 @@ Generate 3 follow-up questions that help explore the document further. Return ON
                             return
                         else:
                             # RAG is helpful - proceed with RAG search, but include uploaded file context
-                            yield f"data: {json.dumps({'type': 'status', 'message': f'Knowledge base would be helpful - searching with uploaded document context...'})}\n\n"
+                            yield f"data: {json.dumps({'type': 'status', 'message': 'Searching...'})}\n\n"
                             # Continue to RAG pipeline below, uploaded files will be included in context
                     except Exception as e:
                         sys.stderr.write(f"Error in RAG decision: {e}\n")
                         sys.stderr.flush()
                         # On error, proceed with RAG (safer default)
-                        yield f"data: {json.dumps({'type': 'status', 'message': 'Proceeding with knowledge base search...'})}\n\n"
+                        yield f"data: {json.dumps({'type': 'status', 'message': 'Searching...'})}\n\n"
 
                 # Step 0: Classify query to determine if RAG is needed
-                yield f"data: {json.dumps({'type': 'status', 'message': 'Analyzing your question...'})}\n\n"
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Thinking...'})}\n\n"
 
                 # Manage conversation history for classification (use smaller context)
                 recent_msgs, summary, history_context = manage_conversation_history(
@@ -862,7 +862,7 @@ Generate 3 questions that help the user explore USAID programs or get started. R
 
                 # Handle general knowledge without extensive RAG
                 if "GENERAL_KNOWLEDGE" in classification:
-                    yield f"data: {json.dumps({'type': 'status', 'message': 'Searching for relevant information...'})}\n\n"
+                    yield f"data: {json.dumps({'type': 'status', 'message': 'Searching...'})}\n\n"
 
                     # Check if this is a follow-up question that needs context expansion
                     expanded_query = query
@@ -949,17 +949,12 @@ Return only the expanded query without explanation:"""
                             else:
                                 filters_info.append(f"{key}: {value}")
                         filters_str = "; ".join(filters_info)
-                        yield f"data: {json.dumps({'type': 'status', 'message': f'Extracted filters: {filters_str}'})}\n\n"
-                    
                     retrieval_results = retrieval_system.method5_hybrid_current(
                         query=expanded_query,  # Use expanded query for better retrieval
                         filters=filters,
                         top_k=20  # Increased to get more sources
                     )
                     chunks = retrieval_results.get('results', [])
-                    
-                    # Send retrieval count
-                    yield f"data: {json.dumps({'type': 'status', 'message': f'Retrieved {len(chunks)} document chunks from RAG system'})}\n\n"
 
                     yield f"data: {json.dumps({'type': 'status', 'message': 'Generating answer...'})}\n\n"
 
@@ -1318,8 +1313,7 @@ Return only the expanded query without explanation:"""
                         sys.stderr.flush()
                         expanded_query = query  # Fallback to original query
                 
-                # Step 1: Initial Hybrid Retrieval with large search
-                yield f"data: {json.dumps({'type': 'status', 'message': 'Searching across 100K+ documents...'})}\n\n"
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Searching...'})}\n\n"
                 time.sleep(0.1)
 
                 # Enhance query with uploaded file context if available
@@ -1351,10 +1345,6 @@ Return only the expanded query without explanation:"""
                         else:
                             filters_info.append(f"{key}: {value}")
                     filters_str = "; ".join(filters_info)
-                    yield f"data: {json.dumps({'type': 'status', 'message': f'Extracted filters: {filters_str}'})}\n\n"
-                else:
-                    yield f"data: {json.dumps({'type': 'status', 'message': 'No specific filters extracted - searching all documents'})}\n\n"
-                
                 # Increase retrieval when asking for MORE to get more diverse results
                 top_k_value = 200 if asking_for_more else 150
                 
@@ -1365,13 +1355,10 @@ Return only the expanded query without explanation:"""
                 )
 
                 chunks = retrieval_results.get('results', [])
-                
-                # Send initial retrieval count
-                yield f"data: {json.dumps({'type': 'status', 'message': f'Retrieved {len(chunks)} document chunks from RAG system'})}\n\n"
 
                 # If we got 0 results with filters, try again WITHOUT filters
                 if len(chunks) == 0 and filters:
-                    yield f"data: {json.dumps({'type': 'status', 'message': 'Expanding search without filters...'})}\n\n"
+                    yield f"data: {json.dumps({'type': 'status', 'message': 'Broadening search...'})}\n\n"
                     top_k_fallback = 200 if asking_for_more else 150
                     retrieval_results = retrieval_system.method5_hybrid_current(
                         query=query,
@@ -1380,7 +1367,7 @@ Return only the expanded query without explanation:"""
                     )
                     chunks = retrieval_results.get('results', [])
 
-                yield f"data: {json.dumps({'type': 'status', 'message': f'Found {len(chunks)} documents - analyzing relevance...'})}\n\n"
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Analyzing relevance...'})}\n\n"
 
                 # If still no results, return early with helpful message
                 if len(chunks) == 0:
@@ -1394,8 +1381,7 @@ Return only the expanded query without explanation:"""
                     yield f"data: {json.dumps({'type': 'done'})}\n\n"
                     return
 
-                # Step 2: Nova Pro Intelligent Relevance Filtering
-                yield f"data: {json.dumps({'type': 'status', 'message': 'AI evaluating document relevance...'})}\n\n"
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Evaluating results...'})}\n\n"
 
                 # Build chat history context for relevance filtering
                 _, _, history_context = manage_conversation_history(
@@ -1539,10 +1525,7 @@ Format: {{"relevant_chunk_ids": [0, 1, 5, 7, ...]}}
                     doc_key = s3_key if s3_key else title
                     unique_docs.add(doc_key)
                 
-                yield f"data: {json.dumps({'type': 'status', 'message': f'AI analyzed {len(chunks)} chunks and selected {len(relevant_chunks)} relevant chunks from {len(unique_docs)} unique documents'})}\n\n"
-
-                # Step 3: Full Document Fetching Decision
-                yield f"data: {json.dumps({'type': 'status', 'message': 'Analyzing if full documents needed...'})}\n\n"
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Reading documents...'})}\n\n"
 
                 chunks_for_decision = "\n\n".join([
                     f"Chunk {i}: {chunk.get('text', '')[:300]}...\nSource: {chunk.get('metadata', {}).get('s3_key', 'unknown')}"
@@ -1584,7 +1567,7 @@ Only request full documents if chunks lack critical context. Return empty array 
                     s3_keys_needed = full_doc_data.get('full_doc_s3_keys', [])
 
                     if s3_keys_needed:
-                        yield f"data: {json.dumps({'type': 'status', 'message': f'Fetching {len(s3_keys_needed)} full documents...'})}\n\n"
+                        yield f"data: {json.dumps({'type': 'status', 'message': 'Retrieving documents...'})}\n\n"
 
                         for s3_key in s3_keys_needed[:3]:  # Limit to 3 full docs
                             doc_text = fetch_full_document_from_s3(s3_key)
@@ -1596,8 +1579,7 @@ Only request full documents if chunks lack critical context. Return empty array 
                     sys.stderr.flush()
                     # Skip full docs if parsing fails - continue with chunks only
 
-                # Step 4: Final Response Generation with Dynamic Context Management
-                yield f"data: {json.dumps({'type': 'status', 'message': 'Building comprehensive context...'})}\n\n"
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Preparing response...'})}\n\n"
 
                 # Build context with intelligent token management
                 # Nova Pro has 300K token limit, use ~240K for context (leaving room for response)
@@ -1636,7 +1618,7 @@ Only request full documents if chunks lack critical context. Return empty array 
 
                 # Calculate actual usage for logging
                 approx_tokens = current_char_count // 4
-                yield f"data: {json.dumps({'type': 'status', 'message': f'Context ready (~{approx_tokens:,} tokens, {len(context_parts)} sources)'})}\n\n"
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Generating answer...'})}\n\n"
 
                 # Prepare sources FIRST to know how many unique documents we have
                 # Group chunks by document to avoid duplicates
