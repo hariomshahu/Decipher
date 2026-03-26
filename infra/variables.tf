@@ -57,3 +57,29 @@ variable "domain_name" {
   type        = string
   default     = "decipher.devme.ai"
 }
+
+# --- Cognito / SES ---
+
+variable "cognito_region" {
+  description = "AWS region where the Cognito User Pool lives"
+  type        = string
+  default     = "eu-north-1"
+}
+
+variable "cognito_user_pool_name" {
+  description = "Name of the existing Cognito User Pool"
+  type        = string
+  default     = "User pool - gyigrw"
+}
+
+variable "ses_domain" {
+  description = "Domain to verify in SES for sending Cognito emails"
+  type        = string
+  default     = "devme.ai"
+}
+
+variable "email_from" {
+  description = "From address for Cognito emails (display name + address)"
+  type        = string
+  default     = "Decipher <no-reply@devme.ai>"
+}

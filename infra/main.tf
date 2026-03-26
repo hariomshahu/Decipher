@@ -6,6 +6,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 5.0"
     }
+    archive = {
+      source  = "hashicorp/archive"
+      version = "~> 2.0"
+    }
   }
 
   # Local state by default. Migrate to S3 backend for team use:
@@ -18,6 +22,11 @@ terraform {
 
 provider "aws" {
   region = var.aws_region
+}
+
+provider "aws" {
+  alias  = "cognito"
+  region = var.cognito_region
 }
 
 data "aws_vpc" "default" {
