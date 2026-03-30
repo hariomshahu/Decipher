@@ -116,34 +116,44 @@ export default function FeatureDropdown({ activeFeature, onSelectFeature }) {
 
       {open && (
         <div className="absolute top-full left-0 mt-2 w-72 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-50 animate-fade-in">
-          {FEATURES.map(feature => (
-            <button
-              key={feature.id}
-              onClick={() => { onSelectFeature(feature.id); setOpen(false) }}
-              className={`w-full flex items-start gap-3 px-4 py-2.5 text-left transition-colors ${
-                feature.id === activeFeature
-                  ? 'bg-gray-50'
-                  : 'hover:bg-gray-50'
-              }`}
-            >
-              <span className={`mt-0.5 shrink-0 ${feature.id === activeFeature ? 'text-brand-green' : 'text-gray-400'}`}>
-                {feature.icon}
-              </span>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className={`text-sm font-medium ${feature.id === activeFeature ? 'text-gray-900' : 'text-gray-700'}`}>
-                    {feature.label}
-                  </span>
-                  {feature.id === activeFeature && (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#00A17D" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="20 6 9 17 4 12"/>
-                    </svg>
-                  )}
+          {FEATURES.map(feature => {
+            const isDisabled = feature.id !== 'chat'
+            return (
+              <button
+                key={feature.id}
+                onClick={() => { if (!isDisabled) { onSelectFeature(feature.id); setOpen(false) } }}
+                className={`w-full flex items-start gap-3 px-4 py-2.5 text-left transition-colors ${
+                  isDisabled
+                    ? 'cursor-default'
+                    : feature.id === activeFeature
+                      ? 'bg-gray-50'
+                      : 'hover:bg-gray-50'
+                }`}
+              >
+                <span className={`mt-0.5 shrink-0 ${isDisabled ? 'text-gray-300' : feature.id === activeFeature ? 'text-brand-green' : 'text-gray-400'}`}>
+                  {feature.icon}
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className={`text-sm font-medium ${isDisabled ? 'text-gray-400' : feature.id === activeFeature ? 'text-gray-900' : 'text-gray-700'}`}>
+                      {feature.label}
+                    </span>
+                    {isDisabled && (
+                      <span className="text-[9px] font-medium text-gray-400 border border-gray-200 rounded-full px-1.5 py-0.5 leading-none">
+                        Coming Soon
+                      </span>
+                    )}
+                    {!isDisabled && feature.id === activeFeature && (
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#00A17D" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="20 6 9 17 4 12"/>
+                      </svg>
+                    )}
+                  </div>
+                  <p className={`text-xs mt-0.5 truncate ${isDisabled ? 'text-gray-300' : 'text-gray-400'}`}>{feature.description}</p>
                 </div>
-                <p className="text-xs text-gray-400 mt-0.5 truncate">{feature.description}</p>
-              </div>
-            </button>
-          ))}
+              </button>
+            )
+          })}
         </div>
       )}
     </div>
