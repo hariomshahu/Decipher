@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext'
 
 const TABS = { SIGN_IN: 'signin', SIGN_UP: 'signup', VERIFY: 'verify', FORGOT: 'forgot', RESET: 'reset' }
 
-export default function LoginModal({ open, onClose }) {
+export default function LoginModal({ open, onClose, inline }) {
   const { signIn, signUp, confirmSignUp, resendCode, signInWithGoogle, forgotPassword, confirmPasswordReset, error, clearError, isAuthenticated } = useAuth()
 
   const [tab, setTab] = useState(TABS.SIGN_IN)
@@ -18,7 +18,7 @@ export default function LoginModal({ open, onClose }) {
   const [success, setSuccess] = useState('')
 
   useEffect(() => {
-    if (isAuthenticated && open) onClose()
+    if (isAuthenticated && open && onClose) onClose()
   }, [isAuthenticated, open, onClose])
 
   useEffect(() => {
@@ -27,7 +27,7 @@ export default function LoginModal({ open, onClose }) {
     setSuccess('')
   }, [tab, clearError])
 
-  if (!open) return null
+  if (!inline && !open) return null
 
   const displayError = localError || error
 
@@ -37,7 +37,7 @@ export default function LoginModal({ open, onClose }) {
     setLoading(true)
     try {
       const result = await signIn(email, password)
-      if (result.success) onClose()
+      if (result.success && onClose) onClose()
       else if (result.needsConfirmation) setTab(TABS.VERIFY)
     } catch (err) { setLocalError(err.message) }
     finally { setLoading(false) }
@@ -98,29 +98,26 @@ export default function LoginModal({ open, onClose }) {
   const labelClass = "block text-sm font-medium text-gray-700 mb-1.5"
   const btnClass = "w-full py-2.5 px-4 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed"
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-fade-in" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 relative" onClick={e => e.stopPropagation()}>
-        {/* Close */}
+  const formContent = (
+    <div className={`bg-white rounded-2xl w-full max-w-md p-6 relative ${inline ? 'shadow-lg border border-gray-100' : 'shadow-2xl'}`} onClick={e => e.stopPropagation()}>
+      {!inline && (
         <button onClick={onClose} className="absolute top-4 right-4 p-1 text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100 transition-colors">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
           </svg>
         </button>
+      )}
 
-        {/* Header */}
+      {/* Header */}
         <div className="text-center mb-6">
-          <h2 className="text-lg font-semibold text-gray-900">
-            {tab === TABS.SIGN_IN && 'Sign in to DECipher'}
-            {tab === TABS.SIGN_UP && 'Create your account'}
-            {tab === TABS.VERIFY && 'Verify your email'}
-            {tab === TABS.FORGOT && 'Reset password'}
-            {tab === TABS.RESET && 'Set new password'}
-          </h2>
-          <p className="text-sm text-gray-500 mt-1">
-            {tab === TABS.SIGN_IN && 'Welcome back'}
-            {tab === TABS.SIGN_UP && 'Get started for free'}
-            {tab === TABS.VERIFY && `Code sent to ${email}`}
+          <div className="flex items-center justify-center gap-2 mb-2">
+            <img src="/Decipher_fav_icon.svg" alt="DECipher" width={28} height={28} />
+            <span className="text-xl font-semibold text-gray-900 tracking-tight">DECipher</span>
+          </div>
+          <p className="text-sm text-gray-500">
+            {tab === TABS.SIGN_IN && 'Sign in to your account'}
+            {tab === TABS.SIGN_UP && 'Create a new account'}
+            {tab === TABS.VERIFY && `Enter the code sent to ${email}`}
             {tab === TABS.FORGOT && 'Enter your email to get a reset code'}
             {tab === TABS.RESET && 'Enter the code and your new password'}
           </p>
@@ -254,7 +251,14 @@ export default function LoginModal({ open, onClose }) {
             </button>
           </form>
         )}
-      </div>
+    </div>
+  )
+
+  if (inline) return formContent
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-fade-in" onClick={onClose}>
+      {formContent}
     </div>
   )
 }
