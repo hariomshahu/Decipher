@@ -42,10 +42,10 @@ export default function ChatInput({ onSend, onFileUpload, isLoading, isUploading
     }
   }
 
-  const handleFileChange = (e) => {
-    const file = e.target.files[0]
-    if (file) {
-      onFileUpload(file)
+  const handleFileChange = async (e) => {
+    const files = Array.from(e.target.files || [])
+    for (const file of files) {
+      await onFileUpload(file)
     }
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
@@ -139,6 +139,7 @@ export default function ChatInput({ onSend, onFileUpload, isLoading, isUploading
                 ref={fileInputRef}
                 onChange={handleFileChange}
                 accept=".pdf,.docx,.txt"
+                multiple
                 className="hidden"
               />
               <button
