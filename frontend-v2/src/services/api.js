@@ -33,31 +33,46 @@ async function getAuthHeaders() {
   return headers;
 }
 
-export async function uploadFile(file) {
+export async function uploadFile(file, onProgress) {
   const formData = new FormData();
   formData.append('file', file);
 
-  const headers = {};
+  let authHeader = null;
   if (getAuthToken) {
     try {
       const token = await getAuthToken();
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
+      if (token) authHeader = `Bearer ${token}`;
     } catch (e) {
       console.warn('Could not get auth token:', e);
     }
   }
 
-  const response = handleResponseStatus(
-    await fetch(`${API_BASE_URL}/api/chat/upload`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    })
-  );
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE_URL}/api/chat/upload`);
 
-  return await response.json();
+    if (authHeader) xhr.setRequestHeader('Authorization', authHeader);
+
+    if (onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          onProgress(Math.round((e.loaded / e.total) * 100));
+        }
+      };
+    }
+
+    xhr.onload = () => {
+      if (xhr.status === 401 && onAuthExpired) onAuthExpired();
+      try {
+        resolve(JSON.parse(xhr.responseText));
+      } catch {
+        reject(new Error('Invalid response from server'));
+      }
+    };
+
+    xhr.onerror = () => reject(new Error('Upload failed — network error'));
+    xhr.send(formData);
+  });
 }
 
 export async function streamChatMessage(message, history, files, onEvent, conversationId = null) {

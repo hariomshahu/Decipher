@@ -146,10 +146,12 @@ export default function ChatView({
   const [statusStepsByMessage, setStatusStepsByMessage] = useState({})
   const [uploadedFiles, setUploadedFiles] = useState([])
   const [isUploading, setIsUploading] = useState(false)
+  const [isDragging, setIsDragging] = useState(false)
   const messagesEndRef = useRef(null)
   const currentMsgIdRef = useRef(null)
   const activeConvIdRef = useRef(conversationId)
   const isStreamingRef = useRef(false)
+  const dragCounterRef = useRef(0)
 
   // Load initial messages when opening an existing conversation
   useEffect(() => {
@@ -192,7 +194,7 @@ export default function ChatView({
     }
   }, [messages, statusSteps, scrollToBottom])
 
-  const handleFileUpload = async (file) => {
+  const handleFileUpload = useCallback(async (file) => {
     const maxSize = 10 * 1024 * 1024
     if (file.size > maxSize) {
       alert('File too large. Maximum size is 10MB.')
@@ -223,7 +225,7 @@ export default function ChatView({
     } finally {
       setIsUploading(false)
     }
-  }
+  }, [])
 
   const handleRemoveFile = (idx) => {
     const file = uploadedFiles[idx]
@@ -234,6 +236,41 @@ export default function ChatView({
       timestamp: new Date(),
     }])
   }
+
+  const handleDragEnter = useCallback((e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    dragCounterRef.current += 1
+    if (e.dataTransfer?.types?.includes('Files')) {
+      setIsDragging(true)
+    }
+  }, [])
+
+  const handleDragOver = useCallback((e) => {
+    e.preventDefault()
+    e.stopPropagation()
+  }, [])
+
+  const handleDragLeave = useCallback((e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    dragCounterRef.current -= 1
+    if (dragCounterRef.current === 0) {
+      setIsDragging(false)
+    }
+  }, [])
+
+  const handleDrop = useCallback(async (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    dragCounterRef.current = 0
+    setIsDragging(false)
+
+    const files = Array.from(e.dataTransfer?.files || [])
+    for (const file of files) {
+      await handleFileUpload(file)
+    }
+  }, [handleFileUpload])
 
   const handleSend = async (text) => {
     const msgId = Date.now().toString()
@@ -399,7 +436,27 @@ export default function ChatView({
   const hasMessages = messages.some(m => m.role !== 'system')
 
   return (
-    <div className="flex flex-col h-full">
+    <div
+      className="flex flex-col h-full relative"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {isDragging && (
+        <div className="absolute inset-0 z-50 bg-brand-green/5 border-2 border-dashed border-brand-green rounded-2xl flex items-center justify-center backdrop-blur-sm pointer-events-none">
+          <div className="text-center">
+            <svg className="mx-auto mb-3" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#00A17D" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <p className="text-lg font-medium text-brand-green">Drop files here</p>
+            <p className="text-sm text-gray-500 mt-1">PDF, DOCX, or TXT (max 10MB)</p>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <header className="relative flex items-center px-4 h-14 border-b border-gray-100 shrink-0">
         {/* Left: logo + feature dropdown */}
