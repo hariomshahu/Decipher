@@ -117,7 +117,7 @@ export default function FeatureDropdown({ activeFeature, onSelectFeature }) {
       {open && (
         <div className="absolute top-full left-0 mt-2 w-72 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-50 animate-fade-in">
           {FEATURES.map(feature => {
-            const isDisabled = feature.id !== 'chat'
+            const isDisabled = feature.id !== 'chat' && feature.id !== 'analysis'
             return (
               <button
                 key={feature.id}
