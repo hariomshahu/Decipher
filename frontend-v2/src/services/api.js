@@ -190,3 +190,185 @@ export async function deleteConversation(id) {
   if (!response.ok) throw new Error(`Failed to delete conversation (${response.status})`)
   return await response.json()
 }
+
+// ─── Document Analysis API ───
+
+const ANALYSIS_BASE = `${API_BASE_URL}/api/analysis/projects`
+
+export async function getAnalysisProjects() {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(ANALYSIS_BASE, { headers })
+  )
+  if (!response.ok) throw new Error(`Failed to load projects (${response.status})`)
+  return await response.json()
+}
+
+export async function createAnalysisProject(name, description) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(ANALYSIS_BASE, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name, description }),
+    })
+  )
+  if (!response.ok) throw new Error(`Failed to create project (${response.status})`)
+  return await response.json()
+}
+
+export async function getAnalysisProject(projectId) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${ANALYSIS_BASE}/${projectId}`, { headers })
+  )
+  if (!response.ok) throw new Error(`Failed to load project (${response.status})`)
+  return await response.json()
+}
+
+export async function deleteAnalysisProject(projectId) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${ANALYSIS_BASE}/${projectId}`, {
+      method: 'DELETE',
+      headers,
+    })
+  )
+  if (!response.ok) throw new Error(`Failed to delete project (${response.status})`)
+  return await response.json()
+}
+
+export async function getPresignedUploadUrls(projectId, files) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${ANALYSIS_BASE}/${projectId}/presigned-upload`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ files }),
+    })
+  )
+  if (!response.ok) throw new Error(`Failed to get upload URLs (${response.status})`)
+  return await response.json()
+}
+
+export async function confirmUpload(projectId, files) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${ANALYSIS_BASE}/${projectId}/confirm-upload`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ files }),
+    })
+  )
+  if (!response.ok) throw new Error(`Failed to confirm upload (${response.status})`)
+  return await response.json()
+}
+
+export async function deleteAnalysisDocument(projectId, docId) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${ANALYSIS_BASE}/${projectId}/documents/${docId}`, {
+      method: 'DELETE',
+      headers,
+    })
+  )
+  if (!response.ok) throw new Error(`Failed to delete document (${response.status})`)
+  return await response.json()
+}
+
+export async function startIndexing(projectId) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${ANALYSIS_BASE}/${projectId}/index/start`, {
+      method: 'POST',
+      headers,
+    })
+  )
+  if (!response.ok) throw new Error(`Failed to start indexing (${response.status})`)
+  return await response.json()
+}
+
+export async function getIndexStatus(projectId, taskId) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${ANALYSIS_BASE}/${projectId}/index/status?task_id=${taskId}`, { headers })
+  )
+  if (!response.ok) throw new Error(`Failed to get index status (${response.status})`)
+  return await response.json()
+}
+
+export async function streamAnalysisQuery(projectId, query, conversationId, onEvent, signal) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${ANALYSIS_BASE}/${projectId}/query`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ query, conversation_id: conversationId }),
+      signal,
+    })
+  )
+  if (!response.ok) throw new Error(`Query failed (${response.status})`)
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() || ''
+    for (const line of lines) {
+      if (line.trim() === '' || !line.startsWith('data: ')) continue
+      try {
+        onEvent(JSON.parse(line.substring(6)))
+      } catch (e) {
+        console.error('Error parsing analysis SSE:', e)
+      }
+    }
+  }
+}
+
+export async function getAnalysisConversations(projectId) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${ANALYSIS_BASE}/${projectId}/conversations`, { headers })
+  )
+  if (!response.ok) throw new Error(`Failed to load conversations (${response.status})`)
+  return await response.json()
+}
+
+export async function getAnalysisConversation(projectId, convId) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${ANALYSIS_BASE}/${projectId}/conversations/${convId}`, { headers })
+  )
+  if (!response.ok) throw new Error(`Failed to load conversation (${response.status})`)
+  return await response.json()
+}
+
+export async function deleteAnalysisConversation(projectId, convId) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${ANALYSIS_BASE}/${projectId}/conversations/${convId}`, {
+      method: 'DELETE',
+      headers,
+    })
+  )
+  if (!response.ok) throw new Error(`Failed to delete conversation (${response.status})`)
+  return await response.json()
+}
+
+export async function renameAnalysisConversation(projectId, convId, title) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${ANALYSIS_BASE}/${projectId}/conversations/${convId}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ title }),
+    })
+  )
+  if (!response.ok) throw new Error(`Failed to rename conversation (${response.status})`)
+  return await response.json()
+}
