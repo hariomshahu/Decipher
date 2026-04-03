@@ -38,6 +38,7 @@ load_dotenv()
 # ==========================================
 
 AWS_REGION = os.getenv("AWS_REGION", "eu-north-1")
+ANALYSIS_S3_REGION = os.getenv("ANALYSIS_S3_REGION", "eu-north-1")
 PINECONE_API_KEY = os.getenv("PINECONE_API_KEY")
 UPLOAD_BUCKET = os.getenv("UPLOAD_BUCKET") or os.getenv("S3_BUCKET")
 ANALYSIS_INDEX_NAME = os.getenv("ANALYSIS_INDEX_NAME", "index-dense-3skszr9")
@@ -56,7 +57,11 @@ CHUNK_OVERLAP = 200
 # INITIALIZE CLIENTS
 # ==========================================
 
-s3_client = boto3.client("s3", region_name=AWS_REGION)
+s3_client = boto3.client(
+    "s3",
+    region_name=ANALYSIS_S3_REGION,
+    endpoint_url=f"https://s3.{ANALYSIS_S3_REGION}.amazonaws.com",
+)
 
 # Bedrock client with timeout configuration
 bedrock_config = Config(
