@@ -161,20 +161,22 @@ export default function ChatLayout() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-[#F6F5F8]">
-      <Sidebar
-        open={sidebarOpen}
-        onToggle={() => setSidebarOpen(!sidebarOpen)}
-        conversations={conversations}
-        conversationsLoading={conversationsLoading}
-        activeId={activeConversationId}
-        onSelectConversation={handleSelectConversation}
-        onNewChat={handleNewChat}
-        onOpenLogin={() => setLoginOpen(true)}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        onRenameConversation={handleRenameConversation}
-        onDeleteConversation={handleDeleteConversation}
-      />
+      {activeFeature === 'chat' && (
+        <Sidebar
+          open={sidebarOpen}
+          onToggle={() => setSidebarOpen(!sidebarOpen)}
+          conversations={conversations}
+          conversationsLoading={conversationsLoading}
+          activeId={activeConversationId}
+          onSelectConversation={handleSelectConversation}
+          onNewChat={handleNewChat}
+          onOpenLogin={() => setLoginOpen(true)}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onRenameConversation={handleRenameConversation}
+          onDeleteConversation={handleDeleteConversation}
+        />
+      )}
 
       <div className="flex-1 flex flex-col min-w-0">
         {activeFeature === 'chat' ? (
