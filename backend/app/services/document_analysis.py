@@ -3144,7 +3144,7 @@ def background_index_documents(task_id: str, project_id: str, user_email: str):
     try:
         project = load_project_metadata(project_id)
         if not project:
-            update_task(task_id, TaskStatus.FAILED, error='Project not found')
+            update_task(task_id, status=TaskStatus.FAILED, error='Project not found')
             return
         
         documents = project.get('documents', [])
@@ -3160,14 +3160,14 @@ def background_index_documents(task_id: str, project_id: str, user_email: str):
         for doc_idx, doc in enumerate(docs_to_index):
             # Check if cancelled
             if is_task_cancelled(task_id):
-                update_task(task_id, TaskStatus.CANCELLED)
+                update_task(task_id, status=TaskStatus.CANCELLED)
                 return
             
             doc_id = doc.get('doc_id')
             filename = doc.get('filename')
             s3_key = doc.get('s3_key')
             
-            update_task(task_id, TaskStatus.RUNNING, progress={
+            update_task(task_id, status=TaskStatus.RUNNING, progress={
                 'current_document': filename,
                 'documents_complete': doc_idx,
                 'total_documents': len(docs_to_index),
@@ -3188,7 +3188,7 @@ def background_index_documents(task_id: str, project_id: str, user_email: str):
                 vectors = []
                 for chunk_idx, chunk in enumerate(chunks):
                     if is_task_cancelled(task_id):
-                        update_task(task_id, TaskStatus.CANCELLED)
+                        update_task(task_id, status=TaskStatus.CANCELLED)
                         return
                     
                     contextual_text = generate_contextual_chunk(chunk, doc_context)
@@ -3246,7 +3246,7 @@ def background_index_documents(task_id: str, project_id: str, user_email: str):
         # Build and save BM25 index from collected chunks (DURING indexing - efficient!)
         # This is much faster than fetching from Pinecone later
         if all_bm25_chunks:
-            update_task(task_id, TaskStatus.RUNNING, progress={
+            update_task(task_id, status=TaskStatus.RUNNING, progress={
                 'current_document': 'Building search index...',
                 'documents_complete': len(docs_to_index),
                 'total_documents': len(docs_to_index),
@@ -3275,7 +3275,7 @@ def background_index_documents(task_id: str, project_id: str, user_email: str):
         
         # Generate/update project profile for dynamic behavior
         try:
-            update_task(task_id, TaskStatus.RUNNING, progress={
+            update_task(task_id, status=TaskStatus.RUNNING, progress={
                 'current_document': 'Generating profile...',
                 'documents_complete': len(docs_to_index),
                 'total_documents': len(docs_to_index),
@@ -3289,7 +3289,7 @@ def background_index_documents(task_id: str, project_id: str, user_email: str):
             print(f"Profile generation warning: {profile_err}")
             # Non-fatal - continue even if profiling fails
         
-        update_task(task_id, TaskStatus.COMPLETED, progress={
+        update_task(task_id, status=TaskStatus.COMPLETED, progress={
             'documents_indexed': documents_indexed,
             'total_chunks': total_chunks
         })
@@ -3297,4 +3297,4 @@ def background_index_documents(task_id: str, project_id: str, user_email: str):
     except Exception as e:
         print(f"Background indexing error: {e}")
         traceback.print_exc()
-        update_task(task_id, TaskStatus.FAILED, error=str(e))
+        update_task(task_id, status=TaskStatus.FAILED, error=str(e))
