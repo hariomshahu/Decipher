@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     max_file_size: int = 10 * 1024 * 1024  # 10MB
     allowed_extensions: set[str] = {"pdf", "docx", "txt"}
 
+    conversations_table: str = "decipher-conversations"
+
     cognito_user_pool_id: str = ""
     cognito_client_id: str = ""
 

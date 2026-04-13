@@ -23,8 +23,37 @@ from app.services.file_processing import (
 )
 from app.services.answer_generation import generate_chat_events
 
+import os as _os
+_USE_AGENT = _os.environ.get("USE_AGENT_CHAT", "false").lower() == "true"
+if _USE_AGENT:
+    from app.services.decipher_agent import run_decipher_agent
+
 limiter = Limiter(key_func=get_remote_address)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+_SOURCE_PERSIST_KEYS = {"id", "title", "s3_key", "url", "doc_title"}
+
+
+def _clean_sources_for_storage(sources: list[dict]) -> list[dict]:
+    """Keep only durable fields; drop presigned URLs and internal metadata."""
+    cleaned = []
+    for s in sources:
+        entry: dict = {}
+        for k in _SOURCE_PERSIST_KEYS:
+            v = s.get(k)
+            if v:
+                entry[k] = v
+        if not entry.get("title") and entry.get("doc_title"):
+            entry["title"] = entry.pop("doc_title")
+        elif "doc_title" in entry:
+            del entry["doc_title"]
+        url = entry.get("url", "")
+        if url and entry.get("s3_key"):
+            del entry["url"]
+        if entry.get("id"):
+            entry["id"] = str(entry["id"])
+        cleaned.append(entry)
+    return cleaned
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -106,6 +135,23 @@ async def stream(
     req_query = body.query
     req_conv_id = body.conversation_id
 
+    # Server-side history: load from DynamoDB when possible
+    if user_id and req_conv_id and not body.history:
+        try:
+            from app.routers.conversations import load_conversation_messages
+            history = load_conversation_messages(user_id, req_conv_id)
+            sys.stderr.write(
+                f"[stream] loaded {len(history)} messages from DynamoDB "
+                f"for {req_conv_id}\n"
+            )
+            sys.stderr.flush()
+        except Exception as _e:
+            sys.stderr.write(f"[stream] DynamoDB history load failed: {_e}\n")
+            sys.stderr.flush()
+            history = body.history
+    else:
+        history = body.history
+
     def event_generator():
         try:
             uploaded_files_raw = [uf.model_dump() for uf in body.uploaded_files]
@@ -121,11 +167,15 @@ async def stream(
                     sys.stderr.write(f"[stream] conversation create failed: {_e}\n")
                     sys.stderr.flush()
 
-            for event in generate_chat_events(
+            chat_fn = run_decipher_agent if _USE_AGENT else generate_chat_events
+            kwargs = dict(
                 query=body.query,
-                history=body.history,
+                history=history,
                 uploaded_files_raw=uploaded_files_raw,
-            ):
+            )
+            if _USE_AGENT:
+                kwargs["extended_thinking"] = body.extended_thinking
+            for event in chat_fn(**kwargs):
                 yield f"data: {json.dumps(event)}\n\n"
         except Exception as e:
             sys.stderr.write(f"[stream] error: {e}\n")
@@ -134,6 +184,7 @@ async def stream(
     def _generate_and_save():
         captured_answer = None
         captured_sources = []
+        captured_followups = []
         conv_id = req_conv_id
 
         for chunk in event_generator():
@@ -148,21 +199,26 @@ async def stream(
                 elif etype == "answer":
                     captured_answer = evt.get("content", "")
                     captured_sources = evt.get("sources", [])
+                elif etype == "followup_questions":
+                    captured_followups = evt.get("questions", [])
                 elif etype == "done":
                     if not conv_id or not user_id:
                         continue
                     if captured_answer is not None:
                         try:
                             from app.routers.conversations import save_conversation_exchange
+                            assistant_msg = {
+                                "role": "assistant",
+                                "content": captured_answer,
+                                "sources": _clean_sources_for_storage(captured_sources),
+                            }
+                            if captured_followups:
+                                assistant_msg["followup_questions"] = captured_followups
                             save_conversation_exchange(
                                 user_id=user_id,
                                 conversation_id=conv_id,
                                 user_message={"role": "user", "content": req_query},
-                                assistant_message={
-                                    "role": "assistant",
-                                    "content": captured_answer,
-                                    "sources": captured_sources,
-                                },
+                                assistant_message=assistant_msg,
                             )
                         except Exception as save_err:
                             sys.stderr.write(f"[stream] conversation save failed: {save_err}\n")

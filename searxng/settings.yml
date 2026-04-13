@@ -1,0 +1,45 @@
+use_default_settings: true
+
+server:
+  secret_key: "decipher-searxng-change-me-in-production"
+  bind_address: "0.0.0.0"
+  port: 8080
+
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json
+  default_lang: "en"
+
+engines:
+  - name: google
+    engine: google
+    disabled: false
+    shortcut: g
+
+  - name: bing
+    engine: bing
+    disabled: true
+    shortcut: b
+
+  - name: duckduckgo
+    engine: duckduckgo
+    disabled: false
+    shortcut: ddg
+
+  - name: wikipedia
+    engine: wikipedia
+    disabled: false
+    shortcut: w
+
+  - name: google scholar
+    engine: google_scholar
+    disabled: false
+    shortcut: gs
+
+  - name: pubmed
+    engine: pubmed
+    disabled: false
+    shortcut: pm
+    categories: science

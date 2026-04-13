@@ -75,7 +75,13 @@ function SourcesList({ sources }) {
         {sources.map((source, idx) => (
           <span key={source.id || idx} className="inline-flex items-center text-xs bg-gray-50 text-gray-600 px-2 py-1 rounded-md border border-gray-100">
             <span className="font-medium text-brand-green mr-1">[{source.id || idx + 1}]</span>
-            {source.title || 'Document'}
+            {source.url ? (
+              <a href={source.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                {source.title || 'Source'}
+              </a>
+            ) : (
+              source.title || 'Document'
+            )}
           </span>
         ))}
       </div>

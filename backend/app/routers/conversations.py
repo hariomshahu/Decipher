@@ -20,9 +20,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.dependencies.auth import require_auth, optional_auth
-
-AWS_REGION = os.getenv("AWS_REGION", "eu-north-1")
-TABLE_NAME = os.getenv("CONVERSATIONS_TABLE", "decipher-conversations")
+from app.config import settings
+from app.services.file_processing import build_document_proxy_url
 
 _dynamodb_resource = None
 _table = None
@@ -31,8 +30,8 @@ _table = None
 def _get_table():
     global _dynamodb_resource, _table
     if _table is None:
-        _dynamodb_resource = boto3.resource("dynamodb", region_name=AWS_REGION)
-        _table = _dynamodb_resource.Table(TABLE_NAME)
+        _dynamodb_resource = boto3.resource("dynamodb", region_name=settings.aws_region)
+        _table = _dynamodb_resource.Table(settings.conversations_table)
     return _table
 
 
@@ -81,6 +80,17 @@ def _clean_item(obj):
     if isinstance(obj, list):
         return [_clean_item(v) for v in obj]
     return obj
+
+
+def _refresh_source_urls(messages: list[dict]) -> None:
+    """Set proxy URLs for KB sources in assistant messages."""
+    for msg in messages:
+        if msg.get("role") != "assistant":
+            continue
+        for src in msg.get("sources", []):
+            s3_key = src.get("s3_key", "")
+            if s3_key:
+                src["url"] = build_document_proxy_url(s3_key)
 
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
@@ -223,16 +233,19 @@ async def get_conversation(
     if not item:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
+    messages = _clean_item(item.get("messages", []))
+    _refresh_source_urls(messages)
+
     return {
         "success": True,
-        "conversation": _clean_item({
+        "conversation": {
             "id": item["conversation_id"],
-            "title": item.get("title", "Untitled"),
-            "messages": item.get("messages", []),
+            "title": _clean_item(item.get("title", "Untitled")),
+            "messages": messages,
             "message_count": int(item.get("message_count", 0)),
-            "created_at": item.get("created_at", ""),
-            "updated_at": item.get("updated_at", ""),
-        }),
+            "created_at": _clean_item(item.get("created_at", "")),
+            "updated_at": _clean_item(item.get("updated_at", "")),
+        },
     }
 
 
@@ -396,6 +409,29 @@ def save_conversation_exchange(
         sys.stderr.write(f"[conversations] save_exchange error: {e}\n")
         sys.stderr.flush()
         return False
+
+
+def load_conversation_messages(user_id: str, conversation_id: str) -> list[dict]:
+    """
+    Load the messages list for a conversation. Returns [] on any failure.
+    Used by chat streaming to hydrate server-side history.
+    """
+    table = _get_table()
+    try:
+        resp = table.get_item(
+            Key={"user_id": user_id, "conversation_id": conversation_id},
+            ProjectionExpression="messages",
+        )
+    except ClientError as e:
+        sys.stderr.write(f"[conversations] load_messages error: {e}\n")
+        sys.stderr.flush()
+        return []
+
+    item = resp.get("Item")
+    if not item:
+        return []
+    messages = item.get("messages", [])
+    return _clean_item(messages) if messages else []
 
 
 def create_conversation_for_stream(user_id: str, title: str = "New Chat") -> str | None:

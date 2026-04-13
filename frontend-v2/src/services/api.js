@@ -75,17 +75,18 @@ export async function uploadFile(file, onProgress) {
   });
 }
 
-export async function streamChatMessage(message, history, files, onEvent, conversationId = null) {
+export async function streamChatMessage(message, history, files, onEvent, conversationId = null, extendedThinking = false) {
   const headers = await getAuthHeaders();
 
   const body = {
     query: message,
-    history,
+    history: conversationId ? [] : history,
     uploaded_files: files.map(f => ({
       id: f.id,
       filename: f.filename,
       user_id: f.user_id || 'anonymous',
     })),
+    extended_thinking: extendedThinking,
   }
   if (conversationId) body.conversation_id = conversationId
 
