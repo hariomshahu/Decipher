@@ -1368,7 +1368,10 @@ def _tokenize_text(text: str) -> List[str]:
 
 def _compute_chunks_hash(chunks: List[Dict]) -> str:
     """Compute a hash of chunks to detect changes."""
-    content = ''.join(sorted([c.get('text', '')[:100] for c in chunks]))
+    content = ''.join(sorted([
+        f"{c.get('doc_id', '')}:{c.get('chunk_index', '')}:{c.get('text', '')[:300]}"
+        for c in chunks
+    ]))
     return hashlib.md5(content.encode()).hexdigest()[:16]
 
 
@@ -1751,13 +1754,17 @@ def hybrid_search(
     
     # Process semantic results
     for rank, chunk in enumerate(semantic_results):
-        chunk_id = chunk.get('text', '')[:100]  # Use text prefix as ID
+        doc_id = chunk.get('doc_id', chunk.get('metadata', {}).get('doc_id', ''))
+        c_idx = chunk.get('chunk_index', chunk.get('metadata', {}).get('chunk_index', ''))
+        chunk_id = f"{doc_id}:{c_idx}" if doc_id and c_idx != '' else chunk.get('id', chunk.get('text', '')[:200])
         rrf_scores[chunk_id] = rrf_scores.get(chunk_id, 0) + semantic_weight * (1 / (k + rank + 1))
         chunk_map[chunk_id] = chunk
     
     # Process BM25 results
     for rank, chunk in enumerate(bm25_results):
-        chunk_id = chunk.get('text', '')[:100]
+        doc_id = chunk.get('doc_id', chunk.get('metadata', {}).get('doc_id', ''))
+        c_idx = chunk.get('chunk_index', chunk.get('metadata', {}).get('chunk_index', ''))
+        chunk_id = f"{doc_id}:{c_idx}" if doc_id and c_idx != '' else chunk.get('id', chunk.get('text', '')[:200])
         rrf_scores[chunk_id] = rrf_scores.get(chunk_id, 0) + bm25_weight * (1 / (k + rank + 1))
         if chunk_id not in chunk_map:
             chunk_map[chunk_id] = chunk
