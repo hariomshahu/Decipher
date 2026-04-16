@@ -60,3 +60,20 @@ output "cognito_client_id" {
   description = "Cognito App Client ID"
   value       = aws_cognito_user_pool_client.web.id
 }
+
+# --- SearXNG ---
+
+output "searxng_ecr_repository_url" {
+  description = "SearXNG ECR repository URL -- used by CI/CD to push Docker images"
+  value       = aws_ecr_repository.searxng.repository_url
+}
+
+output "searxng_service_name" {
+  description = "SearXNG ECS service name -- used by CI/CD to force new deployment"
+  value       = aws_ecs_service.searxng.name
+}
+
+output "searxng_discovery_url" {
+  description = "SearXNG internal URL via Cloud Map service discovery"
+  value       = "http://searxng.${var.app_name}.local:8080"
+}
