@@ -5,6 +5,12 @@ services:
       - "80:80"
     env_file:
       - backend/.env
+    environment:
+      - SEARXNG_URL=http://searxng:8080
+      - USE_AGENT_CHAT=true
+    depends_on:
+      searxng:
+        condition: service_started
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost/health"]
@@ -17,3 +23,19 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  searxng:
+    image: searxng/searxng:latest
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

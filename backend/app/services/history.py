@@ -73,6 +73,33 @@ Provide a clear, structured summary that preserves essential context:"""
         return f"Previous conversation (truncated): {truncated}..."
 
 
+def _format_history_message(m: dict) -> str:
+    """Format a single history message, including source metadata if present."""
+    role = m.get("role", "user").upper()
+    content = m.get("content", "")
+    line = f"{role}: {content}"
+
+    sources = m.get("sources", [])
+    if sources and role == "ASSISTANT":
+        src_lines = []
+        for s in sources:
+            title = s.get("title", s.get("doc_title", ""))
+            s3_key = s.get("s3_key", "")
+            url = s.get("url", "")
+            sid = s.get("id", "")
+            parts = [f"[{sid}]" if sid else ""]
+            if title:
+                parts.append(title)
+            if s3_key:
+                parts.append(f"(s3_key: {s3_key})")
+            elif url:
+                parts.append(f"(url: {url})")
+            src_lines.append(" ".join(p for p in parts if p))
+        if src_lines:
+            line += "\n  Sources cited: " + "; ".join(src_lines)
+    return line
+
+
 def manage_conversation_history(
     history: list[dict],
     max_recent: int = 5,
@@ -93,9 +120,7 @@ def manage_conversation_history(
     if not filtered:
         return [], "", ""
 
-    full_text = "\n".join(
-        f"{m.get('role', 'user').upper()}: {m.get('content', '')}" for m in filtered
-    )
+    full_text = "\n".join(_format_history_message(m) for m in filtered)
     estimated = estimate_tokens(full_text)
 
     if len(filtered) <= max_recent and estimated <= max_tokens:
@@ -104,9 +129,7 @@ def manage_conversation_history(
     recent_messages = filtered[-max_recent:]
     older_messages = filtered[:-max_recent]
 
-    recent_text = "\n".join(
-        f"{m.get('role', 'user').upper()}: {m.get('content', '')}" for m in recent_messages
-    )
+    recent_text = "\n".join(_format_history_message(m) for m in recent_messages)
 
     recent_tokens = estimate_tokens(recent_text)
     available_for_summary = max(0, max_tokens - recent_tokens - 100)

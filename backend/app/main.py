@@ -17,6 +17,7 @@ from app.dependencies.clients import init_clients
 from app.routers.chat import router as chat_router
 from app.routers.conversations import router as conversations_router
 from app.routers.analysis import router as analysis_router
+from app.routers.documents import router as documents_router
 
 _DEFAULT_ORIGINS = "https://d1hwm54siqkb6u.cloudfront.net,http://localhost:3000,http://localhost:5173"
 ALLOWED_ORIGINS = [
@@ -56,6 +57,7 @@ app.add_middleware(
 app.include_router(chat_router)
 app.include_router(conversations_router)
 app.include_router(analysis_router)
+app.include_router(documents_router)
 
 
 @app.get("/")

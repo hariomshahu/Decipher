@@ -111,6 +111,16 @@ def generate_presigned_url(
         return None
 
 
+def build_document_proxy_url(s3_key: str) -> str:
+    """Build a URL through our /api/documents/view proxy endpoint.
+
+    This avoids browser extensions appending extra query params
+    that break S3 presigned URL signatures.
+    """
+    from urllib.parse import quote
+    return f"/api/documents/view?key={quote(s3_key, safe='')}"
+
+
 def fetch_full_document_from_s3(s3_key: str) -> str | None:
     s3 = get_s3()
     try:

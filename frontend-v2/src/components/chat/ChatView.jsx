@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { streamChatMessage, uploadFile } from '../../services/api'
 import ChatInput from './ChatInput'
 import MessageBubble from './MessageBubble'
+import AgentMessageBubble from './AgentMessageBubble'
 import FeatureDropdown from '../shared/FeatureDropdown'
 import jsPDF from 'jspdf'
 
@@ -147,6 +148,7 @@ export default function ChatView({
   const [uploadedFiles, setUploadedFiles] = useState([])
   const [isUploading, setIsUploading] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
+  const [extendedThinking, setExtendedThinking] = useState(false)
   const messagesEndRef = useRef(null)
   const currentMsgIdRef = useRef(null)
   const activeConvIdRef = useRef(conversationId)
@@ -294,10 +296,53 @@ export default function ChatView({
     }
 
     const conversationHistory = messages
-      .filter(m => m.role === 'user' || m.role === 'assistant')
-      .map(m => ({ role: m.role, content: m.content }))
+      .filter(m => m.role === 'user' || m.role === 'assistant' || m.role === 'agent')
+      .map(m => {
+        const entry = { role: m.role === 'agent' ? 'assistant' : m.role, content: m.content }
+        if ((m.role === 'assistant' || m.role === 'agent') && m.sources?.length) {
+          entry.sources = m.sources.map((s, i) => ({
+            id: s.id || String(i + 1),
+            title: s.title || s.doc_title || '',
+            s3_key: s.s3_key || '',
+            url: s.url || '',
+          }))
+        }
+        return entry
+      })
 
     try {
+      let agentBubbleCreated = false
+
+      const ensureAgentBubble = () => {
+        if (!agentBubbleCreated) {
+          agentBubbleCreated = true
+          const id = currentMsgIdRef.current
+          setMessages(prev => [...prev, {
+            role: 'agent',
+            content: '',
+            sources: [],
+            timestamp: new Date(),
+            relatedMessageId: id,
+            followupQuestions: [],
+            thinkingSteps: [],
+            toolCalls: [],
+          }])
+        }
+      }
+
+      const updateAgentBubble = (updater) => {
+        setMessages(prev => {
+          const updated = [...prev]
+          for (let i = updated.length - 1; i >= 0; i--) {
+            if (updated[i].role === 'agent') {
+              updated[i] = updater(updated[i])
+              break
+            }
+          }
+          return updated
+        })
+      }
+
       await streamChatMessage(text, conversationHistory, uploadedFiles, (event) => {
         if (event.type === 'conversation_id') {
           activeConvIdRef.current = event.conversation_id
@@ -305,6 +350,41 @@ export default function ChatView({
           if (onConversationCreated) {
             onConversationCreated(event.conversation_id, convTitle)
           }
+
+        } else if (event.type === 'thinking') {
+          ensureAgentBubble()
+          updateAgentBubble(msg => ({
+            ...msg,
+            thinkingSteps: [...(msg.thinkingSteps || []), {
+              step: event.step,
+              reasoning: event.reasoning,
+            }],
+          }))
+
+        } else if (event.type === 'tool_call') {
+          ensureAgentBubble()
+          updateAgentBubble(msg => ({
+            ...msg,
+            toolCalls: [...(msg.toolCalls || []), {
+              tool: event.tool,
+              input: event.input,
+              id: event.id,
+              status: 'running',
+              summary: null,
+              details: null,
+            }],
+          }))
+
+        } else if (event.type === 'tool_result') {
+          updateAgentBubble(msg => ({
+            ...msg,
+            toolCalls: (msg.toolCalls || []).map(tc =>
+              tc.id === event.id
+                ? { ...tc, status: 'done', summary: event.summary, details: event.details }
+                : tc
+            ),
+          }))
+
         } else if (event.type === 'status') {
           const id = currentMsgIdRef.current
           setStatusSteps([event.message])
@@ -314,28 +394,44 @@ export default function ChatView({
               return current.includes(event.message) ? prev : { ...prev, [id]: [...current, event.message] }
             })
           }
+          ensureAgentBubble()
+          updateAgentBubble(msg => ({
+            ...msg,
+            latestStatus: event.message,
+          }))
+
         } else if (event.type === 'answer') {
-          const id = currentMsgIdRef.current
-          setMessages(prev => [...prev, {
-            role: 'assistant',
-            content: event.content,
-            sources: event.sources || [],
-            timestamp: new Date(),
-            relatedMessageId: id,
-            followupQuestions: [],
-          }])
+          if (agentBubbleCreated) {
+            updateAgentBubble(msg => ({
+              ...msg,
+              content: event.content,
+              sources: event.sources || [],
+            }))
+          } else {
+            const id = currentMsgIdRef.current
+            setMessages(prev => [...prev, {
+              role: 'assistant',
+              content: event.content,
+              sources: event.sources || [],
+              timestamp: new Date(),
+              relatedMessageId: id,
+              followupQuestions: [],
+            }])
+          }
           setStatusSteps([])
           setIsLoading(false)
           currentMsgIdRef.current = null
+
         } else if (event.type === 'followup_questions') {
           setMessages(prev => {
             const updated = [...prev]
             const last = updated.length - 1
-            if (last >= 0 && updated[last].role === 'assistant') {
+            if (last >= 0 && (updated[last].role === 'assistant' || updated[last].role === 'agent')) {
               updated[last] = { ...updated[last], followupQuestions: event.questions || [] }
             }
             return updated
           })
+
         } else if (event.type === 'error') {
           setMessages(prev => [...prev, {
             role: 'error',
@@ -345,12 +441,13 @@ export default function ChatView({
           setStatusSteps([])
           setIsLoading(false)
           isStreamingRef.current = false
+
         } else if (event.type === 'done') {
           setIsLoading(false)
           setStatusSteps([])
           isStreamingRef.current = false
         }
-      }, activeConvIdRef.current)
+      }, activeConvIdRef.current, extendedThinking)
     } catch (err) {
       setMessages(prev => [...prev, {
         role: 'error',
@@ -537,6 +634,8 @@ export default function ChatView({
               isUploading={isUploading}
               uploadedFiles={uploadedFiles}
               onRemoveFile={handleRemoveFile}
+              extendedThinking={extendedThinking}
+              onToggleExtendedThinking={() => setExtendedThinking(v => !v)}
             />
           </div>
         </div>
@@ -550,16 +649,24 @@ export default function ChatView({
                 const steps = msgId ? statusStepsByMessage[msgId] : null
                 const isCurrentUser = msg.role === 'user' && msg.id === currentMsgIdRef.current
                 const showActiveSteps = isCurrentUser && isLoading && statusSteps.length > 0
+                const isAgentMsg = msg.role === 'agent'
 
                 return (
                   <div key={idx}>
-                    <MessageBubble
-                      message={msg}
-                      statusSteps={null}
-                      isActiveLoading={false}
-                    />
+                    {isAgentMsg ? (
+                      <AgentMessageBubble
+                        message={msg}
+                        isActiveLoading={isLoading && !msg.content}
+                      />
+                    ) : (
+                      <MessageBubble
+                        message={msg}
+                        statusSteps={null}
+                        isActiveLoading={false}
+                      />
+                    )}
 
-                    {showActiveSteps && (
+                    {showActiveSteps && !messages.some(m => m.role === 'agent' && !m.content) && (
                       <div className="mt-3">
                         <MessageBubble
                           message={{ role: 'assistant', content: '' }}
@@ -569,7 +676,7 @@ export default function ChatView({
                       </div>
                     )}
 
-                    {msg.role === 'assistant' && msg.followupQuestions?.length > 0 && (
+                    {(msg.role === 'assistant' || isAgentMsg) && msg.followupQuestions?.length > 0 && (
                       <FollowUpQuestions
                         questions={msg.followupQuestions}
                         onSelect={(q) => handleSend(q)}
@@ -594,6 +701,8 @@ export default function ChatView({
               isUploading={isUploading}
               uploadedFiles={uploadedFiles}
               onRemoveFile={handleRemoveFile}
+              extendedThinking={extendedThinking}
+              onToggleExtendedThinking={() => setExtendedThinking(v => !v)}
             />
           </div>
         </>
