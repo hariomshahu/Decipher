@@ -14,7 +14,6 @@ class ChatStreamRequest(BaseModel):
     history: list[dict] = []
     uploaded_files: list[UploadedFileRef] = []
     conversation_id: str | None = None
-    extended_thinking: bool = False
 
 
 class FileInfo(BaseModel):

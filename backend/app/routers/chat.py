@@ -173,8 +173,6 @@ async def stream(
                 history=history,
                 uploaded_files_raw=uploaded_files_raw,
             )
-            if _USE_AGENT:
-                kwargs["extended_thinking"] = body.extended_thinking
             for event in chat_fn(**kwargs):
                 yield f"data: {json.dumps(event)}\n\n"
         except Exception as e:
