@@ -73,11 +73,14 @@ def web_search(tool_input: dict) -> str:
             "source_engine": r.get("engine", ""),
             "published_date": r.get("publishedDate", ""),
         })
-        if len(formatted) >= 10:
+        if len(formatted) >= 20:
             break
+
+    preview = formatted[:10]
 
     return json.dumps({
         "query": query,
         "total_results": len(formatted),
-        "results": formatted,
+        "results": preview,
+        "full_results": formatted,
     })

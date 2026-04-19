@@ -59,7 +59,6 @@ def run_decipher_agent(
     query: str,
     history: list[dict],
     uploaded_files_raw: list[dict],
-    extended_thinking: bool = False,
 ) -> Generator[SSE, None, None]:
     """
     Main entry point for the Decipher Agent. Drop-in replacement for
@@ -77,7 +76,6 @@ def run_decipher_agent(
         "query": query.strip(),
         "history": history or [],
         "uploaded_files": uploaded_files_raw or [],
-        "extended_thinking": extended_thinking,
         "messages": [],
         "tool_calls_log": [],
         "iteration": 0,
@@ -85,6 +83,11 @@ def run_decipher_agent(
         "sources": [],
         "web_results": [],
         "evidence": [],
+        "deep_read_texts": {},
+        "web_page_texts": {},
+        "sub_questions": [],
+        "outline_hints": [],
+        "mapped_sources": [],
         "answer": "",
         "followup_questions": [],
         "pending_events": [],
