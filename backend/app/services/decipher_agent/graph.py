@@ -159,11 +159,37 @@ def followups_node(state: DecipherAgentState) -> dict:
     """Generate follow-up questions from the final answer."""
     answer = state.get("answer", "")
     query = state.get("query", "")
+    uploaded_files = state.get("uploaded_files", []) or []
 
     if not answer or len(answer) < 50:
         return {"followup_questions": [], "pending_events": []}
 
-    prompt = FOLLOWUP_PROMPT_TEMPLATE.replace("__QUERY__", query).replace("__ANSWER__", answer[:3000])
+    # When the user attached file(s) this turn, steer the follow-up
+    # generator away from the generic international-development template
+    # and toward questions that drill further into THIS document.
+    upload_hint = ""
+    if uploaded_files:
+        names = [
+            (uf.get("filename") or "").strip()
+            for uf in uploaded_files
+            if (uf.get("filename") or "").strip()
+        ]
+        if names:
+            joined = ", ".join(names[:3])
+            upload_hint = (
+                f"\n\nNOTE: The user attached document(s) this turn: {joined}. "
+                "Prefer follow-up questions that explore THIS document further "
+                "(sections, key claims, specific numbers, action items, "
+                "what's unclear in it) over generic international-development "
+                "questions unrelated to the file."
+            )
+
+    answer_block = answer[:3000] + upload_hint
+    prompt = (
+        FOLLOWUP_PROMPT_TEMPLATE
+        .replace("__QUERY__", query)
+        .replace("__ANSWER__", answer_block)
+    )
     try:
         raw = call_nova_pro(prompt, max_tokens=300, temperature=0.5)
         questions = parse_json_response(raw)

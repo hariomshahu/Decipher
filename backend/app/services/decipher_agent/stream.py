@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import traceback
 from typing import Generator
 
 from app.services.decipher_agent.graph import get_compiled_graph
@@ -41,6 +42,48 @@ _S3_KEY_LEAK_RE = re.compile(
 _URL_LEAK_RE = re.compile(
     r'\(url:\s*https?://[^\)]+\)',
 )
+
+
+def _classify_graph_error(exc: BaseException) -> str:
+    """Map an internal graph exception to a safe, user-facing message.
+
+    We never surface raw exception text, stack frames, framework URLs, or
+    library/module names to the UI. Full details are logged to stderr for
+    engineering. The UI only gets a short, plain-English reason plus a
+    gentle "try again / rephrase" nudge.
+    """
+    msg = str(exc) or ""
+    low = msg.lower()
+
+    if "recursion limit" in low or "graph_recursion_limit" in low:
+        return (
+            "I wasn't able to finalize an answer within the allowed steps. "
+            "This can happen on very broad or ambiguous questions. Try "
+            "narrowing the question, or re-upload the file if one was attached."
+        )
+    if isinstance(exc, TimeoutError) or "timeout" in low or "timed out" in low:
+        return (
+            "The request took too long to complete. Please try again — "
+            "if it keeps happening, consider narrowing the question."
+        )
+    if "throttl" in low or "ratelimit" in low or "rate limit" in low or "too many requests" in low:
+        return (
+            "The service is currently busy. Please retry in a few seconds."
+        )
+    if "accessdenied" in low or "access denied" in low or "unauthorized" in low or "forbidden" in low:
+        return (
+            "I couldn't access one of the resources required to answer. "
+            "Please try again or contact support if the issue persists."
+        )
+    if "no such key" in low or "nosuchkey" in low or "404" in low and "s3" in low:
+        return (
+            "One of the referenced documents is no longer available. "
+            "Please try rephrasing or re-uploading the file."
+        )
+    return (
+        "Something went wrong while building your answer. Please try again, "
+        "or rephrase the question."
+    )
 
 
 def _enrich_sources_with_urls(sources: list[dict]) -> list[dict]:
@@ -155,11 +198,28 @@ def run_decipher_agent(
                         answer_yielded = True
 
     except Exception as e:
-        sys.stderr.write(f"Decipher Agent graph error: {e}\n")
+        # FULL detail to stderr only (includes class name + stack frames).
+        # This is what operators need when debugging. The UI gets a safe
+        # generic message via _classify_graph_error() — never raw text,
+        # never framework URLs, never stack frames.
+        tb = traceback.format_exc()
+        sys.stderr.write(
+            f"[decipher.stream] graph error: "
+            f"{type(e).__name__}: {e}\n{tb}\n"
+        )
         sys.stderr.flush()
+
+        # If we already yielded a valid answer to the UI, the failure
+        # happened in a post-answer node (e.g. follow-ups). Do NOT pop
+        # a scary error banner on top of a working answer — just close
+        # the stream cleanly. Operators still see the full trace above.
+        if answer_yielded:
+            yield {"type": "done"}
+            return
+
         yield {
             "type": "error",
-            "message": f"An error occurred while processing your request: {e}",
+            "message": _classify_graph_error(e),
         }
         yield {"type": "done"}
         return

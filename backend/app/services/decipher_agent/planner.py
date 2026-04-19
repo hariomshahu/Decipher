@@ -67,6 +67,83 @@ _OBVIOUS_GREETING_RE = re.compile(
 _GIBBERISH_RE = re.compile(r"^[a-z]{1,6}$", re.IGNORECASE)
 
 
+# Short imperative / reference patterns that, when combined with an
+# uploaded file, should deterministically route to the Researcher
+# (upload_analyzer) instead of the Clarifier. The file *is* the context
+# — asking "what do you want explained?" is a worse UX than reading it.
+#
+# Verb / phrase matcher: matches the BEGINNING of the query.
+_UPLOAD_IMPERATIVE_RE = re.compile(
+    # Permissive suffix `\w*` on each verb stem tolerates typos and
+    # inflections: "explain", "explains", "explaining", "explainin"
+    # (missing g), "summarise"/"summarize"/"summarizing", "analysing",
+    # "reviewed", "describing", "outlining", etc.
+    r"^\s*(?:please\s+|pls\s+|kindly\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|hey,?\s+)?(?:"
+    r"explain\w*(?:\s+(?:this|it))?|"
+    r"summar(?:is|iz)\w*(?:\s+(?:this|it))?|"
+    r"tl;?dr|"
+    r"analy[sz]\w*(?:\s+(?:this|it))?|"
+    r"review\w*(?:\s+(?:this|it))?|"
+    r"read(?:s|ing)?(?:\s+(?:this|it|through))?|"
+    r"unpack\w*(?:\s+(?:this|it))?|"
+    r"describ\w*(?:\s+(?:this|it))?|"
+    r"outlin\w*(?:\s+(?:this|it))?|"
+    r"break\s+(?:it|this|them)\s+down|"
+    r"breakdown|"
+    r"walk\s+me\s+through(?:\s+(?:this|it))?|"
+    r"go\s+(?:through|over)(?:\s+(?:this|it))?|"
+    r"tell\s+me\s+(?:about|what)\b|"
+    r"(?:give\s+me\s+|provide\s+|i\s+(?:want|need)\s+)?(?:a\s+|an\s+)?(?:summary|overview|recap|brief|synopsis|digest|gist)\w*|"
+    r"(?:key|main|important|top)\s+(?:points?|takeaways?|findings?|ideas?|highlights?|themes?)\b|"
+    r"what(?:'s|\s+is)\s+(?:this|it|in\s+(?:this|the)\s+(?:doc|document|file|pdf|slide|attachment|lecture))|"
+    r"what\s+does\s+(?:this|that|the|my)\b[\w\s]{0,30}?\s+(?:say|cover|discuss|contain|show|tell|talk\s+about)|"
+    r"what(?:'s|\s+is|\s+are)\s+(?:it|this|they|these)\s+about"
+    r")[\s\S]{0,200}$",
+    re.IGNORECASE,
+)
+
+# Detail / depth-request signals — when paired with an attached file,
+# these flip the writer from the concise upload path (1-3 sentences
+# per file) to the full research path, and also unlock KB+web probes
+# so we can enrich the answer with outside context.
+_DETAIL_REQUEST_RE = re.compile(
+    r"\b(?:"
+    r"in\s+(?:full\s+)?detail|"
+    r"more\s+detail(?:s|ed)?|"
+    r"detailed\b|"
+    r"elaborat\w*|"
+    r"expand\w*|"
+    r"deep\s+dive|"
+    r"go\s+deep(?:er)?|"
+    r"deeper\b|"
+    r"thorough\w*|"
+    r"comprehensive\w*|"
+    r"in\s+depth|"
+    r"longer\s+(?:version|explanation|answer)|"
+    r"fully\s+explain\w*|"
+    r"full\s+(?:analysis|breakdown|explanation)|"
+    r"dig\s+in(?:to)?(?:\s+it)?|"
+    r"more\s+on\s+(?:this|it|that)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+# Back-stop: the user sent a short query that REFERS to the attached
+# artifact by pronoun or noun, even without a recognizable imperative
+# verb (e.g. "about it", "of the pdf", "the lecture content"). Only
+# applied to short queries (<= 12 words) to avoid hijacking substantive
+# queries that happen to contain a pronoun.
+_UPLOAD_REFERENCE_RE = re.compile(
+    r"\b(?:this|it|that|"
+    r"the\s+(?:doc|document|file|pdf|slide|slides|attachment|lecture|paper|upload)|"
+    r"my\s+(?:doc|document|file|pdf|slide|slides|upload|attachment|lecture|paper)|"
+    r"(?:the\s+)?uploaded\s+(?:file|doc|document|pdf)|"
+    r"attached\s+(?:file|doc|document|pdf)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
 _PLANNER_PROMPT = """You are the INTENT PLANNER of a multi-turn RAG agent. You are the first node after context loading and before any retrieval. Your decisions drive EVERY downstream node, so precision matters more than speed.
 
 ## The agent's knowledge base
@@ -83,6 +160,7 @@ The agent has a domain knowledge base focused on USAID international-development
    - `open_scope_stack`: broader topics that were introduced but not yet fully resolved.
    - `main_domain`: short domain label for the session.
 3. `history_text` — the last few turns of the conversation verbatim.
+4. `attached_documents` — a list of files the user uploaded on THIS turn. Each item has filename, page count, and a short text preview. On most turns this is empty.
 
 ## What you MUST produce
 
@@ -107,6 +185,7 @@ A single JSON object with these fields (all required, no extras):
     }}
   ],
   "requires_kb": true | false,
+  "upload_primary": true | false,
   "answer_style": "concise" | "deep_research" | "clarify_only",
   "reason": "one-sentence justification of all the above"
 }}
@@ -159,9 +238,38 @@ When true, emit 2-3 `clarification_candidates` describing the plausible interpre
 - `realtime` and `conversational` → ALWAYS false.
 - `simple_fact` → false unless clearly development-related.
 
+## Rules when documents are attached — READ THIS SECTION CAREFULLY
+
+When `attached_documents` is non-empty, the attached file(s) ARE the primary context. The user did the work of uploading them — they almost always want the file(s) read, not a generic KB/web search. Do NOT ask them to clarify. Do NOT send the query to the knowledge base or the web unless the file(s) clearly lack the info.
+
+### Tolerate typos and ambiguity aggressively
+
+The user may misspell, drop letters, or write in pidgin/broken English ("explainin", "expalin", "sumarize", "tldr pls", "what", "explain it bro", "what is in here"). Treat ANY short query alongside an upload as "the user wants this file explained", unless the query is clearly a greeting ("hi", "hello", "thanks") or clearly a substantive research question that has NOTHING to do with documents (e.g. "what are the most effective interventions to solve malnutrition in children under 5" — that's a full research question, even with a file attached, and you should combine both).
+
+### Decision rule (apply in order)
+
+1. If the query is a pure greeting or acknowledgement ("hi", "ok", "thanks") → `intent="conversational"`, ignore the upload.
+2. Otherwise if the query is short (≤ ~12 words) or is a short imperative like "explain", "summarize", "summarise", "summarize this", "analyze", "analyse", "review", "tldr", "tl;dr", "describe", "outline", "walk me through", "unpack", "read this", "what's in this file", "what does this say", "key points", OR is an obvious typo/inflection of any of those (e.g. "explainin", "explaining", "summarising", "analyse"):
+   - Set `intent = "research"` (NEVER `clarify`).
+   - Set `needs_clarification = false` and `clarification_candidates = []`.
+   - Set `upload_primary = true`.
+   - Set `requires_kb = false` (filename tokens like "CS581_Lecture" or "PN-AAC-669" frequently collide with unrelated KB docs — do NOT search the KB on a short upload-imperative query).
+   - Set `resolved_query` to a self-contained paraphrase that names the file(s) AND corrects obvious typos in the verb, e.g. "Explain the attached document 'Appointment Scheduled.pdf'" or "Summarize the three attached reports: A.txt, B.txt, C.txt".
+   - Set the FIRST sub_question in `retrieval_plan` to target the upload(s), with `preferred_tools = ["upload_analyzer"]`. If multiple files are attached, the sub_question should explicitly say "each file" or list them.
+3. Otherwise (the query is a substantive research question that happens to have a file attached — e.g. "how does this relate to WASH programs in sub-Saharan Africa?"):
+   - Set `intent = "research"`, `upload_primary = true`, but ALSO include KB/web sub-questions if the topic is in-domain. The upload is still the anchor.
+
+### What NOT to do when a file is attached
+
+- NEVER emit `intent = "clarify"` — the file IS the context.
+- NEVER emit `requires_kb = true` for a short imperative or typo — the filename will collide with unrelated KB documents and the user will see off-topic sources.
+- NEVER omit `upload_primary = true` on an upload turn — without it the writer won't switch to the concise per-file summary path.
+
 ## `retrieval_plan` (research only)
 
 For `research` queries ONLY, emit 3-5 distinct sub-questions, each with rationale, preferred tools, and a `must_cover` list of entities/terms the retrieval must hit. For other intents, return `retrieval_plan=[]`.
+
+Allowed `preferred_tools`: `knowledge_base_search`, `web_search`, `web_page_read`, `upload_analyzer`.
 
 Good retrieval_plan for "most effective interventions to solve malnutrition in children under 5":
 ```
@@ -200,12 +308,25 @@ Recent conversation (full text, may be empty on first turn):
 {history_text}
 ---
 
+Attached documents this turn:
+---
+{upload_section}
+---
+
 Return ONLY the JSON object. No preamble. No markdown fences. No trailing commentary."""
 
 
-def _fast_pre_check(query: str) -> dict | None:
+def _fast_pre_check(
+    query: str,
+    uploaded_files: list[dict] | None = None,
+) -> dict | None:
     """Return a fully-formed IntentPlan if the query obviously matches a bin
     without needing an LLM call. Otherwise return None.
+
+    Order matters: greetings and gibberish still win even when a file is
+    attached (a user who uploads a PDF and says "hi" is just saying hi).
+    The upload-imperative fast-path only triggers for substantive short
+    imperatives like "explain" / "summarize" / "analyze".
     """
     q = (query or "").strip()
     if not q:
@@ -214,9 +335,212 @@ def _fast_pre_check(query: str) -> dict | None:
         return _conversational_plan("too-short message")
     if _OBVIOUS_GREETING_RE.match(q):
         return _conversational_plan("obvious greeting")
+
+    # Upload fast-paths (checked BEFORE gibberish so that tokens like
+    # "tldr"/"idk" don't get misclassified as gibberish when a file is
+    # attached — in that context they almost always mean "summarize
+    # this file").
+    if uploaded_files:
+        # Depth signal: "explain in detail", "elaborate", "deep dive",
+        # "more detail", etc. → route to the full research writer AND
+        # schedule KB+web probes so the answer can be enriched with
+        # outside context.
+        detail_requested = bool(_DETAIL_REQUEST_RE.search(q))
+        depth = "detailed" if detail_requested else "concise"
+
+        if _UPLOAD_IMPERATIVE_RE.match(q):
+            return _upload_research_plan(
+                q, uploaded_files,
+                f"short imperative + attached upload (depth={depth})",
+                depth=depth,
+            )
+        if detail_requested and len(q.split()) <= 15:
+            return _upload_research_plan(
+                q, uploaded_files,
+                "detail/elaborate request on attached upload",
+                depth="detailed",
+            )
+        # Back-stop 1: short query that references the attached artifact
+        # by pronoun ("tell me about it", "what about this?") even
+        # without a clean imperative verb at the start.
+        if len(q.split()) <= 12 and _UPLOAD_REFERENCE_RE.search(q):
+            return _upload_research_plan(
+                q, uploaded_files,
+                "short reference to upload (pronoun/noun)",
+                depth=depth,
+            )
+        # Back-stop 2 (typo/ambiguity safety net): the user attached a
+        # file AND sent a very short query (<= 6 words). In practice this
+        # almost always means "something about the file I just attached"
+        # — e.g. "explainin" (typo), "tldr pls", "what", "key points".
+        # Forcing KB/web search on such short queries produces filename
+        # collisions with unrelated KB docs (the failure mode the user
+        # reported: "PN-AAC-669.txt" → EU import regulations + antibiotic
+        # journal). Anchor on the upload instead.
+        word_count = len(q.split())
+        if word_count <= 6:
+            return _upload_research_plan(
+                q, uploaded_files,
+                f"short query ({word_count} words) + attached upload — "
+                "assuming user wants the file explained",
+                depth=depth,
+            )
+
     if _GIBBERISH_RE.match(q) and q.lower() not in {"why", "how", "who", "what", "when"}:
         return _conversational_plan("gibberish")
     return None
+
+
+_DEV_DOMAIN_HINTS_RE = re.compile(
+    r"\b(?:usaid|aid|foreign\s+aid|development|humanitarian|ngo|pvo|"
+    r"global\s+health|malaria|tuberculosis|hiv|nutrition|malnutrition|"
+    r"famine|food\s+security|agriculture|smallholder|refugee|resilience|"
+    r"wash|sanitation|governance|democracy|stabilization|poverty|"
+    r"livelihood|maternal|child\s+health|education|literacy|climate|"
+    r"gender|evaluation|monitoring|sub-?saharan|low-?income\s+countries?|"
+    r"lmic|middle-?income|acvfa|fao|who|unicef|world\s+bank)\b",
+    re.IGNORECASE,
+)
+
+
+def _upload_looks_in_domain(uploaded_files: list[dict] | None) -> bool:
+    """Heuristic: does ANY attached file look USAID-development related?
+
+    Checks filename and text_preview for development-domain tokens. Used
+    to decide whether to ALSO run KB/web searches alongside
+    upload_analyzer — we don't want to KB-search on off-domain uploads
+    (appointment notices, resumes, lecture slides) because the filename
+    will collide with unrelated KB docs.
+    """
+    for uf in uploaded_files or []:
+        fname = (uf.get("filename") or "").lower()
+        preview = (uf.get("text_preview") or "").lower()
+        if _DEV_DOMAIN_HINTS_RE.search(preview) or _DEV_DOMAIN_HINTS_RE.search(fname):
+            return True
+    return False
+
+
+def _extract_preview_topic(uploaded_files: list[dict] | None) -> str:
+    """Pull a short topic string from the uploaded file previews.
+
+    Used as the KB/web search query when augmenting upload_analyzer.
+    We deliberately do NOT use the filename (filename tokens like
+    'PN-AAJ-463' collide with unrelated KB docs). Preview tokens are
+    much more topical.
+    """
+    tokens: list[str] = []
+    for uf in uploaded_files or []:
+        preview = (uf.get("text_preview") or "").strip()
+        if preview:
+            tokens.append(preview[:200])
+    joined = " ".join(tokens)[:300].strip()
+    return joined
+
+
+def _upload_research_plan(
+    query: str,
+    uploaded_files: list[dict],
+    reason: str,
+    depth: str = "concise",
+) -> dict:
+    """Deterministic research plan anchored on the attached file(s).
+
+    Used by the fast-path and by the `planner_node` guards. The FIRST
+    sub-question always targets `upload_analyzer` so the Researcher
+    reads the file before reaching for KB or web.
+
+    depth:
+      - "concise" (default): short-imperative "explain" on fresh upload.
+        Only upload_analyzer is mandated; KB/web are optional auxiliary
+        only if the file looks clearly in-domain.
+      - "detailed": user asked for depth ("in detail", "elaborate",
+        "deep dive"). Adds KB + web sub-questions so the writer has
+        outside context to draw on. Writer routes to the full
+        research path (not the concise one).
+    """
+    filenames = [
+        (uf.get("filename") or "").strip()
+        for uf in (uploaded_files or [])
+        if (uf.get("filename") or "").strip()
+    ]
+    primary = filenames[0] if filenames else "the attached document"
+    q = (query or "").strip() or "explain"
+    doc_label = (
+        "attached documents" if len(filenames) > 1 else "attached document"
+    )
+    resolved = (
+        f"{q[:1].upper()}{q[1:]} — "
+        f"{doc_label}: {', '.join(filenames) if filenames else primary}"
+    )[:250]
+
+    if len(filenames) > 1:
+        sub_q = (
+            f"Extract and explain the key content of EACH uploaded "
+            f"document (one analysis per file): "
+            f"{'; '.join(filenames[:5])}"
+        )
+    else:
+        sub_q = (
+            f"Extract and explain the key content of the uploaded "
+            f"document: {primary}"
+        )
+
+    retrieval_plan = [
+        {
+            "sub_question": sub_q,
+            "rationale": (
+                "User attached file(s) and asked for a short imperative "
+                "action (explain/summarize/analyze). Read every attached "
+                "upload first; KB/web are auxiliary."
+            ),
+            "preferred_tools": ["upload_analyzer"],
+            "must_cover": filenames[:5],
+        },
+    ]
+
+    in_domain = _upload_looks_in_domain(uploaded_files)
+    # Schedule KB + web sub-questions on the preview topic whenever
+    # EITHER the upload looks in-domain OR the user asked for depth.
+    # The query for KB/web is the preview (NOT the filename, which
+    # collides with unrelated KB docs).
+    if depth == "detailed" or in_domain:
+        preview_topic = _extract_preview_topic(uploaded_files)
+        if preview_topic:
+            retrieval_plan.append({
+                "sub_question": (
+                    "Relevant external context and prior evidence on the "
+                    "topic(s) covered by the uploaded document(s)"
+                ),
+                "rationale": (
+                    "The uploaded document is in-domain (or the user "
+                    "asked for depth). Probe the KB and web for related "
+                    "USAID documents, reports, or published analyses "
+                    "that can enrich or contextualize the upload."
+                ),
+                "preferred_tools": ["knowledge_base_search", "web_search"],
+                "must_cover": [],
+            })
+
+    # `requires_kb` is TRUE whenever the upload looks in-domain OR the
+    # user asked for depth. Only pure off-domain uploads (appointment
+    # notices, resumes, lecture slides) skip the KB mandate, to avoid
+    # filename-collision citations.
+    requires_kb = in_domain or depth == "detailed"
+
+    return {
+        "intent": "research",
+        "scope_signal": "fresh",
+        "resolved_query": resolved,
+        "needs_clarification": False,
+        "clarification_candidates": [],
+        "retrieval_plan": retrieval_plan,
+        "requires_kb": requires_kb,
+        "answer_style": "deep_research" if depth == "detailed" else "concise",
+        "upload_primary": True,
+        "upload_depth": depth,
+        "upload_in_domain": in_domain,
+        "reason": reason,
+    }
 
 
 def _conversational_plan(reason: str) -> dict:
@@ -269,7 +593,12 @@ def _normalize_clarification_candidates(raw: Any) -> list[dict]:
 def _normalize_retrieval_plan(raw: Any) -> list[dict]:
     if not isinstance(raw, list):
         return []
-    allowed_tools = {"knowledge_base_search", "web_search", "web_page_read"}
+    allowed_tools = {
+        "knowledge_base_search",
+        "web_search",
+        "web_page_read",
+        "upload_analyzer",
+    }
     out: list[dict] = []
     for item in raw[:5]:
         if not isinstance(item, dict):
@@ -359,6 +688,12 @@ def _normalize_plan(raw: dict, query: str) -> dict:
 
     reason = str(raw.get("reason", "") or "").strip()[:240]
 
+    upload_primary = bool(raw.get("upload_primary", False))
+    upload_depth = str(raw.get("upload_depth", "") or "").strip().lower()
+    if upload_depth not in ("concise", "detailed"):
+        upload_depth = "concise"
+    upload_in_domain = bool(raw.get("upload_in_domain", False))
+
     return {
         "intent": intent,
         "scope_signal": scope_signal,
@@ -367,15 +702,40 @@ def _normalize_plan(raw: dict, query: str) -> dict:
         "clarification_candidates": clarification_candidates,
         "retrieval_plan": retrieval_plan,
         "requires_kb": requires_kb,
+        "upload_primary": upload_primary,
+        "upload_depth": upload_depth,
+        "upload_in_domain": upload_in_domain,
         "answer_style": answer_style,
         "reason": reason,
     }
+
+
+def _render_upload_section(uploaded_files: list[dict] | None) -> str:
+    """Format the attached-documents block for the planner prompt."""
+    if not uploaded_files:
+        return "(none)"
+    lines: list[str] = []
+    for uf in uploaded_files[:5]:
+        fname = (uf.get("filename") or "unknown").strip()
+        pages = uf.get("num_pages") or 0
+        preview = (
+            (uf.get("text_preview") or "")
+            .strip()
+            .replace("\n", " ")
+            .replace("\r", " ")
+        )[:300]
+        line = f"- {fname} ({pages} pages)"
+        if preview:
+            line += f'\n  preview: "{preview}"'
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def run_planner(
     query: str,
     conversation_memory: dict,
     history_text: str = "",
+    uploaded_files: list[dict] | None = None,
 ) -> dict:
     """Return a validated IntentPlan for the current turn.
 
@@ -384,12 +744,14 @@ def run_planner(
     """
     t0 = time.time()
 
-    pre = _fast_pre_check(query)
+    pre = _fast_pre_check(query, uploaded_files)
     if pre is not None:
         elapsed = int((time.time() - t0) * 1000)
         sys.stderr.write(
             f"[planner] fast-path intent={pre['intent']} "
-            f"reason=\"{pre['reason']}\" elapsed_ms={elapsed}\n"
+            f"reason=\"{pre['reason']}\" "
+            f"uploads={len(uploaded_files or [])} "
+            f"elapsed_ms={elapsed}\n"
         )
         sys.stderr.flush()
         return pre
@@ -399,11 +761,13 @@ def run_planner(
         memory_json = memory_json[:3000] + "..."
 
     history_section = history_text.strip() if history_text else "(no prior conversation)"
+    upload_section = _render_upload_section(uploaded_files)
 
     prompt = _PLANNER_PROMPT.format(
         query=query,
         memory_json=memory_json,
         history_text=history_section,
+        upload_section=upload_section,
     )
 
     try:
@@ -430,6 +794,7 @@ def run_planner(
             f'requires_kb={plan["requires_kb"]} '
             f'needs_clarify={plan["needs_clarification"]} '
             f'retrieval_plan={len(plan["retrieval_plan"])} '
+            f'uploads={len(uploaded_files or [])} '
             f'resolved="{plan["resolved_query"][:80]}" '
             f'elapsed_ms={elapsed}\n'
         )
@@ -450,8 +815,163 @@ def planner_node(state: Any) -> dict:
     query = state.get("query", "") or ""
     memory = state.get("conversation_memory", {}) or {}
     history_text = state.get("history_summary", "") or ""
+    uploaded_files = state.get("uploaded_files", []) or []
 
-    plan = run_planner(query, memory, history_text)
+    plan = run_planner(
+        query,
+        memory,
+        history_text,
+        uploaded_files=uploaded_files,
+    )
+
+    # Defense-in-depth: even with the prompt rule and the fast-path, the
+    # LLM may still misclassify an upload turn. Three failure modes we
+    # coerce back to the upload-primary path:
+    #
+    #   1. intent=clarify when a file is attached (file IS the context).
+    #   2. intent=research with upload_primary=false AND a short query
+    #      — the LLM wandered off and decided to KB-search a typo'd
+    #      short query. Filenames like "PN-AAC-669.txt" will collide
+    #      with unrelated KB docs.
+    #   3. upload_primary=true but retrieval_plan has no upload_analyzer
+    #      step — fix it so the researcher actually reads the file.
+    q_word_count = len((query or "").split())
+    detail_requested = bool(_DETAIL_REQUEST_RE.search(query or ""))
+    coerced_depth = (
+        "detailed"
+        if (detail_requested or plan.get("upload_depth") == "detailed")
+        else "concise"
+    )
+    if uploaded_files and plan.get("intent") == "clarify":
+        sys.stderr.write(
+            f"[planner] downgraded clarify -> research because "
+            f"{len(uploaded_files)} file(s) attached\n"
+        )
+        sys.stderr.flush()
+        plan = _upload_research_plan(
+            query, uploaded_files,
+            "clarify-downgrade: attached upload overrides clarification",
+            depth=coerced_depth,
+        )
+    elif (
+        uploaded_files
+        and plan.get("intent") == "research"
+        and not plan.get("upload_primary")
+        and q_word_count <= 10
+    ):
+        sys.stderr.write(
+            f"[planner] coerced research -> upload-primary: "
+            f"short query ({q_word_count} words) + "
+            f"{len(uploaded_files)} file(s) attached, LLM did not set "
+            f"upload_primary\n"
+        )
+        sys.stderr.flush()
+        plan = _upload_research_plan(
+            query, uploaded_files,
+            f"short query ({q_word_count} words) + attached upload — "
+            "LLM planner did not flag upload_primary, safety net fired",
+            depth=coerced_depth,
+        )
+    elif (
+        uploaded_files
+        and plan.get("upload_primary")
+        and detail_requested
+        and plan.get("upload_depth") != "detailed"
+    ):
+        # User explicitly asked for depth on an upload but the plan was
+        # still concise. Re-plan at detailed depth so KB+web probes fire
+        # and the writer routes to the full research path.
+        sys.stderr.write(
+            "[planner] upgraded upload_depth concise -> detailed because "
+            "query contains a detail/elaborate signal\n"
+        )
+        sys.stderr.flush()
+        plan = _upload_research_plan(
+            query, uploaded_files,
+            "detail request on upload-primary turn — upgrading depth",
+            depth="detailed",
+        )
+    elif uploaded_files and plan.get("upload_primary"):
+        # The LLM flagged upload_primary but may have omitted the
+        # upload_analyzer step from the retrieval plan. Prepend one.
+        rp = plan.get("retrieval_plan") or []
+        has_upload_step = any(
+            "upload_analyzer" in (sq.get("preferred_tools") or [])
+            for sq in rp
+        )
+        if not has_upload_step:
+            filenames = [
+                (uf.get("filename") or "").strip()
+                for uf in uploaded_files
+                if (uf.get("filename") or "").strip()
+            ]
+            plan["retrieval_plan"] = [
+                {
+                    "sub_question": (
+                        f"Extract and explain the key content of "
+                        f"{'each of the ' + str(len(filenames)) + ' uploaded documents' if len(filenames) > 1 else 'the uploaded document'}"
+                        f": {', '.join(filenames[:5])}"
+                    ),
+                    "rationale": (
+                        "User attached file(s); read them before any "
+                        "KB or web lookup."
+                    ),
+                    "preferred_tools": ["upload_analyzer"],
+                    "must_cover": filenames[:5],
+                },
+                *rp,
+            ]
+            sys.stderr.write(
+                "[planner] prepended upload_analyzer step because "
+                "upload_primary=true but retrieval_plan lacked it\n"
+            )
+            sys.stderr.flush()
+
+    # Deterministic in-domain overlay: the LLM doesn't reliably set
+    # `upload_in_domain`, and many USAID uploads would otherwise miss the
+    # KB probe. Compute it ourselves from the preview text and, when true,
+    # ensure the plan (a) carries the flag, (b) mandates KB, and (c) has
+    # a KB+web sub-question so the agent actually issues those calls.
+    if uploaded_files and plan.get("upload_primary"):
+        detected_in_domain = _upload_looks_in_domain(uploaded_files)
+        if detected_in_domain and not plan.get("upload_in_domain"):
+            plan["upload_in_domain"] = True
+            sys.stderr.write(
+                "[planner] upload_in_domain=True (preview heuristic)\n"
+            )
+            sys.stderr.flush()
+        if plan.get("upload_in_domain"):
+            plan["requires_kb"] = True
+            rp = plan.get("retrieval_plan") or []
+            has_kb_or_web_step = any(
+                any(
+                    t in ("knowledge_base_search", "web_search")
+                    for t in (sq.get("preferred_tools") or [])
+                )
+                for sq in rp
+            )
+            if not has_kb_or_web_step:
+                rp.append({
+                    "sub_question": (
+                        "Relevant external context and prior evidence "
+                        "on the topic(s) covered by the uploaded "
+                        "document(s)"
+                    ),
+                    "rationale": (
+                        "Upload is in-domain; probe KB and web for "
+                        "related documents to enrich the answer."
+                    ),
+                    "preferred_tools": [
+                        "knowledge_base_search", "web_search",
+                    ],
+                    "must_cover": [],
+                })
+                plan["retrieval_plan"] = rp
+                sys.stderr.write(
+                    "[planner] appended KB+web sub-question because "
+                    "upload_in_domain=True\n"
+                )
+                sys.stderr.flush()
 
     outline_hints = [
         sq.get("sub_question", "")

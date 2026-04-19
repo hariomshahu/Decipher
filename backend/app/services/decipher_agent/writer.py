@@ -828,11 +828,44 @@ def write_research(
         diversified = diversify_chunks(retrieved_chunks)
         grouped = group_chunks_by_doc(diversified)
         kb_docs = rank_docs(grouped, MAX_KB_DOCS)
+
+        # Inject user-uploaded documents as first-class kb_docs so they
+        # ALWAYS survive the MAX_KB_DOCS cap and reach the map stage.
+        # Without this they'd be stuck in deep_read_texts but never iterated
+        # over, causing the writer to see mapped=0 and emit the
+        # "no sources proved relevant" fallback even when the upload ran
+        # successfully.
+        state_sources = state.get("sources", []) or []
+        upload_docs: list[dict] = []
+        for s in state_sources:
+            if not s.get("is_upload"):
+                continue
+            sk = s.get("s3_key", "")
+            if sk and deep_read_texts.get(sk):
+                upload_docs.append({
+                    "s3_key": sk,
+                    "title": s.get("title", "") or sk,
+                    "chunks": [],
+                    "is_upload": True,
+                })
+        if upload_docs:
+            existing_keys = {d.get("s3_key") for d in kb_docs}
+            new_uploads = [
+                d for d in upload_docs if d.get("s3_key") not in existing_keys
+            ]
+            kb_docs = new_uploads + kb_docs
+
         web_sources = prep_web_sources(web_results, web_page_texts, MAX_WEB_SOURCES)
 
+        upload_label = (
+            f" (incl. {len(upload_docs)} uploaded document"
+            f"{'s' if len(upload_docs) != 1 else ''})"
+            if upload_docs else ""
+        )
         _emit_status(
             events,
-            f"Prepared {len(kb_docs)} unique KB docs and {len(web_sources)} web sources",
+            f"Prepared {len(kb_docs)} unique KB docs{upload_label} "
+            f"and {len(web_sources)} web sources",
         )
 
         mapped = run_map_stage(
@@ -962,6 +995,172 @@ def write_research(
     }
 
 
+def write_concise_upload(
+    state: DecipherAgentState,
+    events: list[dict],
+    t0: float,
+) -> dict:
+    """Light-weight writer for upload-primary turns.
+
+    When the user attached a small/self-contained document (appointment
+    notice, resume, recipe, a short memo, a few-page handout) and asked
+    a short imperative, forcing the research-style scaffolding
+    (4 section headings + 4-bullet Bottom line) makes the answer feel
+    bureaucratic and over-written. This path produces a plain 3-7
+    sentence summary with a single `[1]` citation back to the upload.
+
+    The output adapts to what the document actually says — it does NOT
+    invent "Mechanism / Effect size / Caveats" boilerplate, which is
+    only meaningful for intervention-research sources.
+    """
+    query = state.get("query", "") or ""
+    intent_plan = state.get("intent_plan", {}) or {}
+    resolved_query = (
+        state.get("resolved_query", "")
+        or intent_plan.get("resolved_query", "")
+        or query
+    )
+    deep_read_texts = state.get("deep_read_texts", {}) or {}
+    state_sources = state.get("sources", []) or []
+
+    upload_sources = [s for s in state_sources if s.get("is_upload")]
+    if not upload_sources:
+        # Safety net — shouldn't happen when the caller routes correctly.
+        return write_research(state, events, t0)
+
+    blocks: list[str] = []
+    source_entries: list[dict] = []
+    for idx, s in enumerate(upload_sources, start=1):
+        sk = s.get("s3_key", "")
+        analysis = (deep_read_texts.get(sk) or "").strip()
+        if not analysis:
+            continue
+        # Cap at 6k chars so the prompt stays small and the writer stays
+        # grounded. The upload_analyzer's own output is already a
+        # compressed summary — we don't need to resummarize 240k chars.
+        blocks.append(
+            f"[{idx}] {s.get('title', sk)}\n"
+            f"Analysis of the uploaded file:\n{analysis[:6000]}"
+        )
+        source_entries.append({
+            "id": str(idx),
+            "title": s.get("title", sk),
+            "s3_key": sk,
+        })
+
+    if not blocks:
+        return write_research(state, events, t0)
+
+    _emit_status(
+        events,
+        f"Summarizing {len(upload_sources)} uploaded document"
+        f"{'s' if len(upload_sources) != 1 else ''} concisely...",
+    )
+
+    sources_text = "\n\n---\n\n".join(blocks)
+    multi = len(source_entries) > 1
+
+    if multi:
+        multi_rules = (
+            f"\n\nIMPORTANT — {len(source_entries)} files were attached.\n"
+            "- COVER EVERY FILE. Do NOT silently drop files.\n"
+            "- Use a short labelled paragraph (or one bullet) per file: "
+            "start each block with the filename in bold, then the 2-3 "
+            "most important concrete facts from that file, cited as "
+            "`[N]` matching the bracket above.\n"
+            "- If useful, end with a single sentence that compares or "
+            "connects the files (only if the analyses actually support "
+            "the comparison — no generic filler).\n"
+            "- Overall length: 1-3 short sentences per file, not a long "
+            "research report."
+        )
+        length_rule = (
+            "- Length: roughly 1-3 sentences per file (so ~3-9 sentences "
+            "total for 3 files). No `## Bottom line`."
+        )
+    else:
+        multi_rules = ""
+        length_rule = (
+            "- Length: 3-7 sentences total. No section headings. "
+            "No `## Bottom line`. No bullet lists unless the document "
+            "itself enumerates items (e.g. a checklist, a list of "
+            "attendees) — in which case a short bullet list mirroring "
+            "the document's own structure is fine."
+        )
+
+    prompt = f"""The user uploaded {'documents' if multi else 'a document'} and asked: {query}
+
+Resolved query: {resolved_query or query}
+
+Uploaded document(s):
+{sources_text}
+
+Write the user a short, natural explanation of what {'these documents are' if multi else 'this document is'},
+using ONLY facts present in the analysis above. Cite each upload inline
+as `[N]` matching the bracket shown next to each file above.
+
+Rules:
+{length_rule}
+- Lead with a one-sentence description of what the document IS
+  (a biometric appointment notice, a course syllabus, a medical report,
+  a resume, etc.).
+- Then surface the 2-4 most important concrete facts: dates, times,
+  locations, names, amounts, required actions, deadlines — whatever the
+  document actually highlights. Stay specific; do NOT pad with generic
+  domain commentary ("the process is essential for verifying identity…").
+- If the document specifies an action the user should take, state it
+  plainly in one sentence at the end.
+- Every factual claim MUST trace to the upload. Do NOT add context from
+  outside the file (no "USCIS generally manages applicant flow" unless
+  the document itself says so).
+- NEVER reply with "please provide more information" or "upload the
+  document" — you already have the analysis above.{multi_rules}"""
+
+    try:
+        answer = call_nova_pro(
+            prompt,
+            system_prompt=(
+                "You summarize user-uploaded documents in plain language. "
+                "Stay grounded in the analysis you are given. Be concrete "
+                "and brief."
+            ),
+            max_tokens=800,
+            temperature=0.2,
+        ).strip()
+    except Exception as e:
+        sys.stderr.write(f"[writer.upload_concise] LLM failed: {e}\n")
+        sys.stderr.flush()
+        answer = ""
+
+    if not answer:
+        answer = (
+            "I was able to read your uploaded document but couldn't "
+            "assemble a summary of it. Please try asking a more specific "
+            "question about the file."
+        )
+
+    answer = _strip_lead_label(answer)
+    answer, _ = _trim_citation_bombs(answer, max_per_clump=2)
+
+    elapsed = int((time.time() - t0) * 1000)
+    sys.stderr.write(
+        f'[writer.upload_concise] query="{query[:60]}" '
+        f'uploads={len(upload_sources)} answer_chars={len(answer)} '
+        f'elapsed_ms={elapsed}\n'
+    )
+    sys.stderr.flush()
+
+    return {
+        "answer": answer,
+        "sources": source_entries,
+        "mapped_sources": [],
+        "sub_questions": [resolved_query or query],
+        "fact_registry": [],
+        "critic_issues": [],
+        "pending_events": events,
+    }
+
+
 def write_concise(
     state: DecipherAgentState,
     events: list[dict],
@@ -1030,5 +1229,28 @@ def writer_node(state: DecipherAgentState) -> dict:
 
     if query_type in ("simple_fact", "realtime"):
         return write_concise(state, events, t0)
+
+    # Upload-primary routing:
+    #  - "concise" depth + only upload evidence → short natural summary
+    #    (1-3 sentences per file, no rigid scaffolding).
+    #  - "detailed" depth OR any external evidence present → full
+    #    research writer, which can cite KB/web alongside the upload
+    #    and produce an in-depth structured answer.
+    intent_plan = state.get("intent_plan", {}) or {}
+    state_sources = state.get("sources", []) or []
+    has_upload_source = any(s.get("is_upload") for s in state_sources)
+    only_upload_evidence = (
+        has_upload_source
+        and not retrieved_chunks
+        and not web_results
+        and not web_page_texts
+    )
+    upload_depth = (intent_plan.get("upload_depth") or "concise").lower()
+    if (
+        intent_plan.get("upload_primary")
+        and only_upload_evidence
+        and upload_depth != "detailed"
+    ):
+        return write_concise_upload(state, events, t0)
 
     return write_research(state, events, t0)

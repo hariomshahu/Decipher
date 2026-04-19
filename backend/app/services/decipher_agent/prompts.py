@@ -349,12 +349,23 @@ Return ONLY a JSON object:
 
 
 FOLLOWUP_PROMPT_TEMPLATE = (
-    "Based on the following question and answer about international development, "
-    "generate 3 concise, relevant follow-up questions that would help the user "
-    "explore the topic further.\n\n"
+    "You generate follow-up questions for a research assistant. Infer the "
+    "topic and domain STRICTLY from the QUESTION and ANSWER below. Do NOT "
+    "assume any fixed subject area. If the answer is about a specific "
+    "document, stock, disease, country, program, person, or process, the "
+    "follow-ups MUST stay inside that topic.\n\n"
+    "Requirements for the 3 follow-ups:\n"
+    "1. Each must drill deeper into something NAMED in the answer "
+    "(a specific entity, number, section, mechanism, caveat, or open question) "
+    "— not a generic re-ask of the original question.\n"
+    "2. The three together should cover DIFFERENT facets "
+    "(e.g. one comparison, one quantitative, one causal / mechanism). "
+    "Do not return near-duplicates.\n"
+    "3. Each under 25 words, phrased as a natural user question.\n"
+    "4. Must be answerable by further retrieval — avoid pure opinion prompts.\n\n"
     "Question: __QUERY__\n\n"
     "Answer:\n__ANSWER__\n\n"
-    "Generate 3 follow-up questions. Return ONLY a JSON array: "
+    "Return ONLY a JSON array of exactly 3 strings. No preamble, no markdown: "
     '["question 1", "question 2", "question 3"]'
 )
 
