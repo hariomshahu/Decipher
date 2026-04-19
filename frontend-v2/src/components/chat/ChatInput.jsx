@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 
-export default function ChatInput({ onSend, onFileUpload, isLoading, isUploading, uploadedFiles, onRemoveFile, extendedThinking, onToggleExtendedThinking }) {
+export default function ChatInput({ onSend, onFileUpload, isLoading, isUploading, uploadedFiles, onRemoveFile }) {
   const [input, setInput] = useState('')
   const [showDocInfo, setShowDocInfo] = useState(false)
   const textareaRef = useRef(null)
@@ -161,24 +161,6 @@ export default function ChatInput({ onSend, onFileUpload, isLoading, isUploading
             </div>
 
             <div className="flex items-center gap-1.5">
-              {/* Extended thinking toggle */}
-              <button
-                type="button"
-                onClick={onToggleExtendedThinking}
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs transition-all ${
-                  extendedThinking
-                    ? 'bg-orange-50 text-orange-600 border border-orange-200'
-                    : 'text-gray-400 hover:text-gray-500 hover:bg-gray-50'
-                }`}
-                title={extendedThinking ? 'Extended thinking ON — deep document analysis enabled' : 'Extended thinking OFF — quick responses'}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 2a7 7 0 017 7c0 2.38-1.19 4.47-3 5.74V17a2 2 0 01-2 2h-4a2 2 0 01-2-2v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 017-7z" />
-                  <line x1="9" y1="21" x2="15" y2="21" />
-                </svg>
-                <span className="hidden sm:inline">{extendedThinking ? 'Deep' : 'Quick'}</span>
-              </button>
-
             {/* Send button */}
             <button
               type="submit"

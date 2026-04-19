@@ -1,0 +1,532 @@
+"""
+Planner node for the Decipher Agent — Phase 1 of the role-based redesign.
+
+The Planner owns INTENT. It produces a typed `IntentPlan` describing:
+
+- `intent`                 — conversational | realtime | simple_fact | research | clarify
+- `scope_signal`           — reset | broaden | narrow | continue | fresh
+- `resolved_query`         — self-contained context-expanded query for tool calls
+- `needs_clarification`    — true when the follow-up is ambiguous enough that
+                             we should ask the user before retrieving
+- `clarification_candidates` — 2-3 {label, question} alternatives for the Clarifier
+- `retrieval_plan`         — [{sub_question, rationale, preferred_tools, must_cover}]
+                             (used only when intent == "research")
+- `requires_kb`            — whether the USAID dev KB is in-domain
+- `answer_style`           — concise | deep_research | clarify_only
+- `reason`                 — one-sentence justification (for logs, not the UI)
+
+Unlike the old `classify_query`, the Planner:
+
+1. Reads the FULL conversation memory object produced by `memory.extract`,
+   not just the tail 1500 chars of `history_summary`. This is what fixes
+   the Chile scope-reset bug.
+2. Has an explicit `scope_signal` output that lets the `resolved_query`
+   fall back to the `first_research_question` when the user broadens or
+   resets the scope.
+3. Can choose `intent=clarify` when the follow-up genuinely has multiple
+   valid interpretations.
+4. Produces a retrieval plan so the Researcher (Phase 4) doesn't have to
+   improvise tool choices.
+
+Fails open: on any exception returns a safe default plan treating the
+query as research, requires_kb=True — the existing pipeline will still
+run correctly.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import time
+from typing import Any
+
+from app.services.llm import call_nova_pro, parse_json_response
+
+
+_ALLOWED_INTENTS = {
+    "conversational",
+    "realtime",
+    "simple_fact",
+    "research",
+    "clarify",
+}
+
+_ALLOWED_SCOPE_SIGNALS = {"reset", "broaden", "narrow", "continue", "fresh"}
+
+_ALLOWED_ANSWER_STYLES = {"concise", "deep_research", "clarify_only"}
+
+
+_OBVIOUS_GREETING_RE = re.compile(
+    r"^\s*(hi+|hey+|hello+|yo+|sup|howdy|thanks|thank\s+you|thx|ok|okay|"
+    r"cool|nice|gm|gn|bye|good\s+(morning|afternoon|evening|night))\b"
+    r"[\s!.?]*$",
+    re.IGNORECASE,
+)
+
+_GIBBERISH_RE = re.compile(r"^[a-z]{1,6}$", re.IGNORECASE)
+
+
+_PLANNER_PROMPT = """You are the INTENT PLANNER of a multi-turn RAG agent. You are the first node after context loading and before any retrieval. Your decisions drive EVERY downstream node, so precision matters more than speed.
+
+## The agent's knowledge base
+
+The agent has a domain knowledge base focused on USAID international-development documents: reports, evaluations, assessments, and program documents on global health, agriculture, nutrition, humanitarian aid, governance in developing countries, refugee crises, climate adaptation, gender in development, etc. It also has live web search for topics outside that domain.
+
+## Inputs you are given
+
+1. `query` — the user's latest message (verbatim).
+2. `conversation_memory` — a compact structured record of this session:
+   - `first_research_question`: the FIRST substantive user question of this session (the original top-level topic the conversation started with).
+   - `recent_topics`: up to 3 narrow topics the conversation has drilled into recently.
+   - `prior_answer_summary`: what the last assistant turn said.
+   - `open_scope_stack`: broader topics that were introduced but not yet fully resolved.
+   - `main_domain`: short domain label for the session.
+3. `history_text` — the last few turns of the conversation verbatim.
+
+## What you MUST produce
+
+A single JSON object with these fields (all required, no extras):
+
+```
+{{
+  "intent": "conversational" | "realtime" | "simple_fact" | "research" | "clarify",
+  "scope_signal": "reset" | "broaden" | "narrow" | "continue" | "fresh",
+  "resolved_query": "<self-contained expanded query>",
+  "needs_clarification": true | false,
+  "clarification_candidates": [
+    {{"label": "short label", "question": "full restated question option A"}},
+    {{"label": "short label", "question": "full restated question option B"}}
+  ],
+  "retrieval_plan": [
+    {{
+      "sub_question": "focused sub-question",
+      "rationale": "why this sub-question",
+      "preferred_tools": ["knowledge_base_search" | "web_search" | "web_page_read"],
+      "must_cover": ["term or entity", "..."]
+    }}
+  ],
+  "requires_kb": true | false,
+  "answer_style": "concise" | "deep_research" | "clarify_only",
+  "reason": "one-sentence justification of all the above"
+}}
+```
+
+## Intent definitions (pick EXACTLY one)
+
+- `conversational` — greetings, thanks, small talk, meta ("who are you"), pure acknowledgements. No retrieval. `answer_style=concise`, `retrieval_plan=[]`, `resolved_query=""`.
+- `realtime` — asks for CURRENT/LIVE information that changes by the hour: today's weather, current stock price, live score, "right now". Requires web_search + web_page_read. `answer_style=concise`.
+- `simple_fact` — single-fact question answerable in 2-4 sentences (definitions, stable facts, single numbers). `answer_style=concise`.
+- `research` — multi-aspect analytical question that benefits from a structured multi-section answer with many citations. `answer_style=deep_research`.
+- `clarify` — the follow-up is ambiguous (multiple antecedents, unclear scope, or mismatched domain). `answer_style=clarify_only`. ONLY use this when at least TWO of the `clarification_candidates` are genuinely plausible interpretations — do NOT use clarify as a cop-out when the intent is actually obvious.
+
+## Scope-signal definitions — THIS IS THE KEY FIX
+
+Look at `query` vs `first_research_question` and `recent_topics`:
+
+- `fresh` — brand-new topic with no conversational anchor (or no history). The session's first substantive question is always `fresh`.
+- `continue` — the user is continuing on EXACTLY the topic of the last assistant turn (e.g. "tell me more", "can you elaborate", "tomorrow?"). resolved_query should inherit the last narrow topic.
+- `narrow` — the user is drilling into a specific sub-aspect of the current topic (e.g. after an answer listing many interventions: "what about CMAM specifically?"). resolved_query should combine the current topic with the new narrowing constraint.
+- `broaden` — the user is pulling BACK OUT to a broader view of the current topic (e.g. after a narrow Chile discussion: "what about other countries too?"). resolved_query should restore the broader scope.
+- `reset` — THE CRITICAL CASE. The user's message implies they want to go back to (or stay at) the ORIGINAL top-level question, even if the recent conversation drilled into a sub-topic. Signals include:
+  - Words like "all", "every", "overall", "in general", "comprehensive", "full", "proposal of all".
+  - Phrases like "make a proposal", "give a full answer", "summarize everything", "list all".
+  - An explicit shift of topic that matches `first_research_question` more than `recent_topics`.
+  When scope_signal = "reset" AND `first_research_question` is non-empty, your `resolved_query` MUST be the first research question (lightly reworded if the user added new constraints), NOT the last narrow sub-topic.
+
+## `resolved_query` rules
+
+- For `conversational`: empty string.
+- For `fresh`: the user's query verbatim (fix obvious typos).
+- For `continue` / `narrow` / `broaden`: rewrite the user's query into a self-contained sentence incorporating the last topic from `recent_topics` or `prior_answer_summary`. Example: if the user says "tomorrow?" after a Chicago-weather question, resolved_query = "Weather forecast for tomorrow in Chicago".
+- For `reset`: snap back to `first_research_question`, with any added constraints from the user's new message. Example: session started with "most effective interventions to solve malnutrition in children under 5", conversation narrowed into "Chile targeted program", user says "make a proposal of all interventions we can take" — `resolved_query` = "Comprehensive proposal of all effective interventions to solve malnutrition in children under 5 (across treatment, prevention, community, and policy levers)".
+- Keep resolved_query under 250 characters.
+
+## `needs_clarification` rules
+
+Set true ONLY when ALL of these hold:
+- The message is short (under 12 words) AND contains an unresolved pronoun ("it", "that", "those") or a vague phrase ("more on this", "dig deeper").
+- The conversation has TWO OR MORE plausible antecedents (e.g. the last answer discussed multiple programs and the user says "tell me about it").
+- No `scope_signal` confidently resolves the ambiguity.
+Otherwise set false. Prefer making a confident resolution over asking. Over-clarification is a worse UX than occasionally picking the more likely interpretation.
+
+When true, emit 2-3 `clarification_candidates` describing the plausible interpretations. When false, leave `clarification_candidates=[]`.
+
+## `requires_kb` guidance
+
+- TRUE for: international development, global health, nutrition, food security, humanitarian aid, USAID programs, developing-country governance/education/economics, climate adaptation, refugee crises, gender in development.
+- FALSE for: stock prices and finance, sports, celebrities, consumer tech products, weather, generic coding/tech how-tos, pop culture, general US/European news, cryptocurrency prices, entertainment.
+- `realtime` and `conversational` → ALWAYS false.
+- `simple_fact` → false unless clearly development-related.
+
+## `retrieval_plan` (research only)
+
+For `research` queries ONLY, emit 3-5 distinct sub-questions, each with rationale, preferred tools, and a `must_cover` list of entities/terms the retrieval must hit. For other intents, return `retrieval_plan=[]`.
+
+Good retrieval_plan for "most effective interventions to solve malnutrition in children under 5":
+```
+[
+  {{"sub_question": "Acute malnutrition treatment (CMAM, RUTF, therapeutic feeding)", "rationale": "Core treatment evidence", "preferred_tools": ["knowledge_base_search", "web_search"], "must_cover": ["CMAM", "RUTF", "recovery rate"]}},
+  {{"sub_question": "Preventive nutrition (complementary feeding, micronutrient supplementation, breastfeeding)", "rationale": "Prevention pillar", "preferred_tools": ["knowledge_base_search"], "must_cover": ["breastfeeding", "stunting"]}},
+  {{"sub_question": "Community-based and multisectoral interventions (BCC, WASH, food security)", "rationale": "Structural drivers", "preferred_tools": ["knowledge_base_search", "web_search"], "must_cover": ["BCC", "WASH"]}},
+  {{"sub_question": "Implementation, coverage, and scaling evidence", "rationale": "So/what for policy", "preferred_tools": ["web_search"], "must_cover": ["scale", "coverage"]}}
+]
+```
+
+## Worked examples (follow these patterns)
+
+- Query="hi", any history → `intent=conversational, scope_signal=fresh, resolved_query="", requires_kb=false, retrieval_plan=[]`.
+- Query="current weather in chicago", no history → `intent=realtime, scope_signal=fresh, resolved_query="current weather in Chicago", requires_kb=false, retrieval_plan=[]`.
+- Query="tomorrow?" after a Chicago-weather answer → `intent=realtime, scope_signal=continue, resolved_query="weather forecast tomorrow in Chicago", requires_kb=false`.
+- Query="current price of nvidia stock" → `intent=realtime, scope_signal=fresh, resolved_query="current price of NVIDIA stock (NVDA)", requires_kb=false`.
+- Query="What factors have contributed to the recent changes in NVIDIA's stock price?" → `intent=research, scope_signal=narrow, requires_kb=false`, retrieval_plan over market-driver sub-questions.
+- Query="tell me more" after an Apple-stock answer, when the last answer discussed ONE clear topic → `intent=research, scope_signal=continue, needs_clarification=false, resolved_query="detailed factors driving Apple stock growth"`.
+- Query="tell me about it" after an answer discussing THREE distinct programs → `intent=clarify, needs_clarification=true, clarification_candidates=[{{"label": "...", "question": "..."}}, ...]`.
+- Session started with "most effective interventions to solve malnutrition in children under 5", then the conversation drilled into a specific Chile program, then user says "can you make a proposal highlighting all interventions we can take" → `intent=research, scope_signal=RESET, requires_kb=true, resolved_query="Comprehensive proposal of all effective interventions to solve malnutrition in children under 5 across treatment, prevention, and community-based approaches"`. NOT a Chile-only answer.
+- Query="What are the projected growth trends for TCS stock in the next fiscal year?" → `intent=research, requires_kb=false, scope_signal=fresh`.
+
+## Your inputs NOW
+
+User's latest message:
+---
+{query}
+---
+
+Conversation memory (JSON):
+{memory_json}
+
+Recent conversation (full text, may be empty on first turn):
+---
+{history_text}
+---
+
+Return ONLY the JSON object. No preamble. No markdown fences. No trailing commentary."""
+
+
+def _fast_pre_check(query: str) -> dict | None:
+    """Return a fully-formed IntentPlan if the query obviously matches a bin
+    without needing an LLM call. Otherwise return None.
+    """
+    q = (query or "").strip()
+    if not q:
+        return _conversational_plan("empty message")
+    if len(q) < 3:
+        return _conversational_plan("too-short message")
+    if _OBVIOUS_GREETING_RE.match(q):
+        return _conversational_plan("obvious greeting")
+    if _GIBBERISH_RE.match(q) and q.lower() not in {"why", "how", "who", "what", "when"}:
+        return _conversational_plan("gibberish")
+    return None
+
+
+def _conversational_plan(reason: str) -> dict:
+    return {
+        "intent": "conversational",
+        "scope_signal": "fresh",
+        "resolved_query": "",
+        "needs_clarification": False,
+        "clarification_candidates": [],
+        "retrieval_plan": [],
+        "requires_kb": False,
+        "answer_style": "concise",
+        "reason": reason,
+    }
+
+
+def _safe_research_fallback(query: str, reason: str) -> dict:
+    """When everything fails, assume research + KB so the existing pipeline
+    produces SOMETHING rather than nothing. Over-fetching is safer than
+    under-fetching.
+    """
+    return {
+        "intent": "research",
+        "scope_signal": "fresh",
+        "resolved_query": query,
+        "needs_clarification": False,
+        "clarification_candidates": [],
+        "retrieval_plan": [],
+        "requires_kb": True,
+        "answer_style": "deep_research",
+        "reason": reason,
+    }
+
+
+def _normalize_clarification_candidates(raw: Any) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    for item in raw[:3]:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label", "") or "").strip()[:60]
+        question = str(item.get("question", "") or "").strip()[:300]
+        if not question:
+            continue
+        out.append({"label": label or f"Option {len(out) + 1}", "question": question})
+    return out
+
+
+def _normalize_retrieval_plan(raw: Any) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    allowed_tools = {"knowledge_base_search", "web_search", "web_page_read"}
+    out: list[dict] = []
+    for item in raw[:5]:
+        if not isinstance(item, dict):
+            continue
+        sq = str(item.get("sub_question", "") or "").strip()[:200]
+        if not sq:
+            continue
+        rationale = str(item.get("rationale", "") or "").strip()[:200]
+        preferred = [
+            t for t in (item.get("preferred_tools") or [])
+            if isinstance(t, str) and t in allowed_tools
+        ][:3]
+        if not preferred:
+            preferred = ["knowledge_base_search", "web_search"]
+        must_cover = [
+            str(c).strip()[:60]
+            for c in (item.get("must_cover") or [])
+            if isinstance(c, str) and c.strip()
+        ][:6]
+        out.append({
+            "sub_question": sq,
+            "rationale": rationale,
+            "preferred_tools": preferred,
+            "must_cover": must_cover,
+        })
+    return out
+
+
+def _normalize_plan(raw: dict, query: str) -> dict:
+    """Coerce the raw LLM JSON into a fully valid IntentPlan.
+
+    Enforces allowed enum values, trims lengths, fills in defaults for
+    missing fields, and applies a few invariants (conversational can't
+    have a retrieval_plan; clarify intent implies needs_clarification=True;
+    realtime and conversational always have requires_kb=False).
+    """
+    intent = str(raw.get("intent", "") or "").strip().lower()
+    if intent not in _ALLOWED_INTENTS:
+        intent = "research"
+
+    scope_signal = str(raw.get("scope_signal", "") or "").strip().lower()
+    if scope_signal not in _ALLOWED_SCOPE_SIGNALS:
+        scope_signal = "fresh"
+
+    resolved_query = str(raw.get("resolved_query", "") or "").strip()[:400]
+    if intent == "conversational":
+        resolved_query = ""
+    elif not resolved_query:
+        resolved_query = query
+
+    needs_clarification = bool(raw.get("needs_clarification"))
+    clarification_candidates = _normalize_clarification_candidates(
+        raw.get("clarification_candidates")
+    )
+    if intent == "clarify":
+        needs_clarification = True
+        if not clarification_candidates:
+            clarification_candidates = [
+                {"label": "Option A", "question": query},
+                {
+                    "label": "Option B",
+                    "question": "Could you share more context about what you'd like to know?",
+                },
+            ]
+
+    if needs_clarification and intent not in ("clarify",):
+        intent = "clarify"
+
+    retrieval_plan = (
+        _normalize_retrieval_plan(raw.get("retrieval_plan"))
+        if intent == "research"
+        else []
+    )
+
+    requires_kb = bool(raw.get("requires_kb", True))
+    if intent in ("conversational", "realtime"):
+        requires_kb = False
+
+    answer_style = str(raw.get("answer_style", "") or "").strip().lower()
+    if answer_style not in _ALLOWED_ANSWER_STYLES:
+        if intent == "research":
+            answer_style = "deep_research"
+        elif intent == "clarify":
+            answer_style = "clarify_only"
+        else:
+            answer_style = "concise"
+
+    reason = str(raw.get("reason", "") or "").strip()[:240]
+
+    return {
+        "intent": intent,
+        "scope_signal": scope_signal,
+        "resolved_query": resolved_query,
+        "needs_clarification": needs_clarification,
+        "clarification_candidates": clarification_candidates,
+        "retrieval_plan": retrieval_plan,
+        "requires_kb": requires_kb,
+        "answer_style": answer_style,
+        "reason": reason,
+    }
+
+
+def run_planner(
+    query: str,
+    conversation_memory: dict,
+    history_text: str = "",
+) -> dict:
+    """Return a validated IntentPlan for the current turn.
+
+    Always returns a dict — failures fall back to a safe research plan so
+    the graph never crashes on planning.
+    """
+    t0 = time.time()
+
+    pre = _fast_pre_check(query)
+    if pre is not None:
+        elapsed = int((time.time() - t0) * 1000)
+        sys.stderr.write(
+            f"[planner] fast-path intent={pre['intent']} "
+            f"reason=\"{pre['reason']}\" elapsed_ms={elapsed}\n"
+        )
+        sys.stderr.flush()
+        return pre
+
+    memory_json = json.dumps(conversation_memory or {}, ensure_ascii=False)
+    if len(memory_json) > 3000:
+        memory_json = memory_json[:3000] + "..."
+
+    history_section = history_text.strip() if history_text else "(no prior conversation)"
+
+    prompt = _PLANNER_PROMPT.format(
+        query=query,
+        memory_json=memory_json,
+        history_text=history_section,
+    )
+
+    try:
+        raw_response = call_nova_pro(
+            prompt,
+            system_prompt=(
+                "You are the intent planner of a multi-turn research agent. "
+                "Your output drives retrieval, synthesis, and verification. "
+                "Return valid JSON only — no prose, no markdown fences."
+            ),
+            max_tokens=900,
+            temperature=0.0,
+        )
+        parsed = parse_json_response(raw_response)
+        if not isinstance(parsed, dict):
+            raise ValueError(
+                f"planner returned non-dict: {type(parsed).__name__}"
+            )
+        plan = _normalize_plan(parsed, query)
+        elapsed = int((time.time() - t0) * 1000)
+        sys.stderr.write(
+            f'[planner] query="{query[:80]}" intent={plan["intent"]} '
+            f'scope={plan["scope_signal"]} '
+            f'requires_kb={plan["requires_kb"]} '
+            f'needs_clarify={plan["needs_clarification"]} '
+            f'retrieval_plan={len(plan["retrieval_plan"])} '
+            f'resolved="{plan["resolved_query"][:80]}" '
+            f'elapsed_ms={elapsed}\n'
+        )
+        sys.stderr.flush()
+        return plan
+    except Exception as e:
+        sys.stderr.write(f"[planner] failed, using research fallback: {e}\n")
+        sys.stderr.flush()
+        return _safe_research_fallback(query, f"planner error: {e}")
+
+
+def planner_node(state: Any) -> dict:
+    """LangGraph node wrapper. Reads conversation_memory + history_summary
+    and produces the IntentPlan. Writes intent_plan AND the legacy fields
+    (query_type, resolved_query, requires_kb) so downstream nodes that
+    haven't been migrated yet still work.
+    """
+    query = state.get("query", "") or ""
+    memory = state.get("conversation_memory", {}) or {}
+    history_text = state.get("history_summary", "") or ""
+
+    plan = run_planner(query, memory, history_text)
+
+    outline_hints = [
+        sq.get("sub_question", "")
+        for sq in plan.get("retrieval_plan") or []
+        if sq.get("sub_question")
+    ]
+
+    legacy_query_type = plan["intent"]
+    if legacy_query_type == "clarify":
+        legacy_query_type = "conversational"
+
+    events: list[dict] = []
+    if plan["intent"] == "clarify":
+        events.append({
+            "type": "status",
+            "message": "Your follow-up is ambiguous — preparing a clarification.",
+        })
+    elif plan["scope_signal"] == "reset":
+        events.append({
+            "type": "status",
+            "message": "Recognized scope reset — re-anchoring to the original question.",
+        })
+    elif plan["needs_clarification"]:
+        events.append({
+            "type": "status",
+            "message": "Preparing a clarification question.",
+        })
+    else:
+        # Happy research path: surface what the planner decided so the user
+        # sees progress after the ~3 s Nova call instead of a dead screen.
+        plan_sq_count = len(plan.get("retrieval_plan") or [])
+        style = (plan.get("answer_style") or "").strip().lower()
+        style_label = {
+            "proposal": "comprehensive proposal",
+            "comprehensive": "comprehensive proposal",
+            "deep_dive": "deep dive",
+            "case_study": "deep dive",
+            "concise": "concise answer",
+        }.get(style, "research answer")
+        if plan_sq_count:
+            events.append({
+                "type": "status",
+                "message": (
+                    f"Planned {plan_sq_count} sub-question"
+                    f"{'s' if plan_sq_count != 1 else ''} — "
+                    f"targeting a {style_label}."
+                ),
+            })
+        else:
+            events.append({
+                "type": "status",
+                "message": f"Plan ready — targeting a {style_label}.",
+            })
+
+    return {
+        "intent_plan": plan,
+        "retrieval_plan": plan.get("retrieval_plan") or [],
+        "query_type": legacy_query_type,
+        "resolved_query": plan["resolved_query"],
+        "requires_kb": plan["requires_kb"],
+        "outline_hints": outline_hints,
+        "pending_events": events,
+    }
+
+
+def route_planner(state: Any) -> str:
+    """Conditional edge from planner. Returns:
+      - "clarify" when the planner flagged the message as ambiguous
+      - "agent"   otherwise (retrieval + synthesis as usual)
+
+    Conversational / simple / research all go through the agent path; the
+    agent_node is already responsible for the no-tools conversational
+    reply and the two-track concise/research splits.
+    """
+    plan = state.get("intent_plan", {}) or {}
+    if plan.get("intent") == "clarify" or plan.get("needs_clarification"):
+        return "clarify"
+    return "agent"

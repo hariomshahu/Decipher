@@ -61,6 +61,29 @@ def _format_chunks(chunks: list[dict], max_results: int = 15) -> list[dict]:
     return formatted
 
 
+def _format_full_chunks(chunks: list[dict]) -> list[dict]:
+    """Format ALL chunks for state persistence (not sent to the agent LLM).
+
+    Keeps full chunk_text (not truncated) so the synthesis map stage can
+    produce meaningful per-document summaries.
+    """
+    formatted: list[dict] = []
+    for i, chunk in enumerate(chunks):
+        meta = chunk.get("metadata", {})
+        text = meta.get("chunk_text", "") or meta.get("summary", "") or meta.get("text", "")
+        formatted.append({
+            "rank": i + 1,
+            "doc_title": meta.get("title", "Unknown"),
+            "s3_key": meta.get("s3_key", ""),
+            "score": round(chunk.get("rrf_score", chunk.get("score", 0)), 4),
+            "chunk_text": text,
+            "chunk_id": meta.get("chunk_id", ""),
+            "region": meta.get("region", ""),
+            "country": meta.get("country", []),
+        })
+    return formatted
+
+
 def knowledge_base_search(tool_input: dict) -> str:
     """Search the USAID knowledge base with hybrid retrieval.
 
@@ -104,6 +127,7 @@ def knowledge_base_search(tool_input: dict) -> str:
             merged.append(chunk)
 
     formatted = _format_chunks(merged, max_results=15)
+    full_chunks = _format_full_chunks(merged)
 
     return json.dumps({
         "total_results": len(merged),
@@ -112,4 +136,5 @@ def knowledge_base_search(tool_input: dict) -> str:
         "filtered_count": len(filtered_deduped),
         "unfiltered_count": len(unfiltered_deduped),
         "results": formatted,
+        "full_chunks": full_chunks,
     })

@@ -148,7 +148,6 @@ export default function ChatView({
   const [uploadedFiles, setUploadedFiles] = useState([])
   const [isUploading, setIsUploading] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
-  const [extendedThinking, setExtendedThinking] = useState(false)
   const messagesEndRef = useRef(null)
   const currentMsgIdRef = useRef(null)
   const activeConvIdRef = useRef(conversationId)
@@ -447,7 +446,7 @@ export default function ChatView({
           setStatusSteps([])
           isStreamingRef.current = false
         }
-      }, activeConvIdRef.current, extendedThinking)
+      }, activeConvIdRef.current)
     } catch (err) {
       setMessages(prev => [...prev, {
         role: 'error',
@@ -634,8 +633,6 @@ export default function ChatView({
               isUploading={isUploading}
               uploadedFiles={uploadedFiles}
               onRemoveFile={handleRemoveFile}
-              extendedThinking={extendedThinking}
-              onToggleExtendedThinking={() => setExtendedThinking(v => !v)}
             />
           </div>
         </div>
@@ -701,8 +698,6 @@ export default function ChatView({
               isUploading={isUploading}
               uploadedFiles={uploadedFiles}
               onRemoveFile={handleRemoveFile}
-              extendedThinking={extendedThinking}
-              onToggleExtendedThinking={() => setExtendedThinking(v => !v)}
             />
           </div>
         </>
