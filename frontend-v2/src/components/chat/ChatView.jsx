@@ -219,10 +219,19 @@ export default function ChatView({
           timestamp: new Date(),
         }])
       } else {
-        throw new Error(result.error || 'Upload failed')
+        // FastAPI's HTTPException serializes as { detail: "..." };
+        // keep legacy `error` as a fallback for any non-FastAPI path.
+        const backendMsg = result.detail || result.error || 'Upload failed'
+        throw new Error(backendMsg)
       }
     } catch (err) {
-      alert(err.message || 'Failed to upload file.')
+      const msg = err.message || 'Failed to upload file.'
+      alert(msg)
+      setMessages(prev => [...prev, {
+        role: 'system',
+        content: `Upload failed: ${file.name} — ${msg}`,
+        timestamp: new Date(),
+      }])
     } finally {
       setIsUploading(false)
     }

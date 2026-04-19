@@ -18,6 +18,7 @@ from app.dependencies.auth import optional_auth
 from app.schemas.chat import ChatStreamRequest, HealthResponse, UploadResponse, FileInfo
 from app.services.file_processing import (
     allowed_file,
+    diagnose_extracted_text,
     extract_text_from_file,
     store_upload_in_s3,
 )
@@ -95,10 +96,20 @@ async def upload(
         sys.stderr.write(f"[upload] text extraction error: {e}\n")
         raise HTTPException(status_code=500, detail="Failed to process the uploaded file")
 
-    if not text_content or not text_content.strip():
+    ext = filename.rsplit(".", 1)[1].lower() if "." in filename else ""
+    rejected, reason_code, user_message = diagnose_extracted_text(
+        text_content, num_pages, ext,
+    )
+    if rejected:
+        sys.stderr.write(
+            f"[upload] rejected filename={filename} reason={reason_code} "
+            f"chars={len(text_content or '')} pages={num_pages}\n"
+        )
+        sys.stderr.flush()
         raise HTTPException(
             status_code=400,
-            detail="Could not extract any text from the uploaded file",
+            detail=user_message,
+            headers={"X-Upload-Reject-Reason": reason_code or "unknown"},
         )
 
     file_id = uuid.uuid4().hex

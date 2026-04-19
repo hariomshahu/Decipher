@@ -423,11 +423,12 @@ def _map_kb_doc(
     """Run one Nova call summarizing a single KB document. Returns mapped source dict or None."""
     s3_key = doc["s3_key"]
     title = doc.get("title", s3_key)
+    is_upload = bool(doc.get("is_upload"))
 
     deep_text = deep_read_texts.get(s3_key, "")
     if deep_text:
         body = deep_text[:MAP_DEEP_TEXT_LIMIT]
-        body_label = "Deep-read analysis"
+        body_label = "Upload analysis" if is_upload else "Deep-read analysis"
     else:
         chunks_joined = "\n\n---\n\n".join(doc.get("chunks", []))
         body = chunks_joined[:MAP_CHUNK_TEXT_LIMIT]
@@ -438,7 +439,47 @@ def _map_kb_doc(
 
     sub_q_list = "\n".join(f"  {i + 1}. {q}" for i, q in enumerate(sub_questions))
 
-    prompt = f"""You are summarizing ONE document for a research synthesis.
+    if is_upload:
+        # Uploaded files are the primary source by definition when the
+        # user asked about them. Skip the "is this document relevant to a
+        # research question" gate — the user-attached file IS the topic.
+        # Ask for a structured, citable summary of the file itself.
+        prompt = f"""You are summarizing the USER'S UPLOADED DOCUMENT. The user has
+asked: {query}
+
+The user attached this file and wants an explanation of it. The file IS
+the topic — treat relevance as high (8-9) and on_topic as true.
+
+Sub-questions the synthesis will address:
+{sub_q_list}
+
+Document title: {title}
+Document source: uploaded by the user
+
+{body_label}:
+{body}
+
+Return ONLY a JSON object with this shape:
+{{
+  "on_topic": true,
+  "relevance": 9,
+  "key_findings": ["specific claim/fact from the document", ...],
+  "evidence": "one-paragraph factual summary of what the document actually says — the topic, structure, main arguments, specific examples/numbers",
+  "mechanism": "if the document describes how something works (a process, algorithm, framework), the causal chain in 1-2 sentences. Empty string if not applicable.",
+  "effect_size": "the most quotable specific detail from the document — a number, a defined term, a named example. Empty string if the document is purely conceptual.",
+  "population_setting": "what the document covers: subject domain, scope (e.g. 'Lecture notes on attention mechanisms in transformer models, CS581 graduate-level course')",
+  "caveats": "explicit limitations the document itself notes, or empty string",
+  "relevant_sub_questions": [1, 2, 3],
+  "quote": "the single most quotable sentence verbatim from the document"
+}}
+
+CRITICAL rules for upload summarization:
+- DO NOT fabricate numbers, named entities, or claims. If the document doesn't state it, leave the field empty.
+- DO NOT hedge with phrases like "the document discusses X in a general way" — name the specific X.
+- Pull REAL specifics: defined terms, equations by name, specific examples the author used, chapter/section titles if numbered.
+- If the document is a lecture/textbook, key_findings should be CONCEPTS or CLAIMS the lecture teaches, not meta-statements about the lecture."""
+    else:
+        prompt = f"""You are summarizing ONE document for a research synthesis.
 
 User question: {query}
 
@@ -506,18 +547,31 @@ Be specific and data-driven. Do NOT fabricate numbers, mechanisms, or caveats �
         evidence_str = parsed.get("evidence", "") or ""
         effect_size_str = (parsed.get("effect_size") or "").strip()
         mechanism_str = (parsed.get("mechanism") or "").strip()
-        if not _source_has_real_evidence(
-            key_findings, evidence_str, effect_size_str, mechanism_str
-        ):
-            sys.stderr.write(
-                f"[synth.map_kb] dropped hedged/no-data source {s3_key[:60]} "
-                f"(relevance={relevance}, all findings hedged)\n"
-            )
-            return None
-        non_hedged_findings = [k for k in key_findings if not _finding_is_hedged(k)]
+        # The "real evidence" rubric is intervention-research-specific —
+        # it drops sources that lack outcome numbers. That's correct for
+        # KB/web sources (which must justify their citation in an
+        # evidence-based answer) but WRONG for user uploads: an
+        # appointment PDF, resume, lecture notes, or recipe won't have
+        # "effect sizes", yet the user explicitly wants us to explain it.
+        # For uploads we keep the mapped source as long as it has any
+        # non-empty key_findings or evidence paragraph.
+        if not is_upload:
+            if not _source_has_real_evidence(
+                key_findings, evidence_str, effect_size_str, mechanism_str
+            ):
+                sys.stderr.write(
+                    f"[synth.map_kb] dropped hedged/no-data source {s3_key[:60]} "
+                    f"(relevance={relevance}, all findings hedged)\n"
+                )
+                return None
+            non_hedged_findings = [k for k in key_findings if not _finding_is_hedged(k)]
+        else:
+            # For uploads, keep all findings verbatim — hedging filters
+            # are tuned for study-meta-language that doesn't apply here.
+            non_hedged_findings = key_findings
         return {
             "source_id": idx,
-            "type": "kb",
+            "type": "upload" if is_upload else "kb",
             "s3_key": s3_key,
             "title": title,
             "relevance": relevance,
@@ -1325,6 +1379,20 @@ def synthesize_node(state: DecipherAgentState) -> dict:
             f"Re-synthesizing with {len(critic_issues)} critic issue(s) to address",
         )
 
+    state_sources = state.get("sources", []) or []
+    upload_docs: list[dict] = []
+    for s in state_sources:
+        if not s.get("is_upload"):
+            continue
+        sk = s.get("s3_key", "")
+        if sk and deep_read_texts.get(sk):
+            upload_docs.append({
+                "s3_key": sk,
+                "title": s.get("title", "") or sk,
+                "chunks": [],
+                "is_upload": True,
+            })
+
     if (
         not retrieved_chunks
         and not web_results
@@ -1372,11 +1440,29 @@ def synthesize_node(state: DecipherAgentState) -> dict:
         diversified = diversify_chunks(retrieved_chunks)
         grouped = group_chunks_by_doc(diversified)
         kb_docs = rank_docs(grouped, MAX_KB_DOCS)
+
+        # Prepend upload docs so they always survive the MAX_KB_DOCS cap and
+        # get cited first. The map stage will still drop them if the mapper
+        # judges them off-topic — but for "explain this upload" queries the
+        # upload IS the topic, so it will be highly relevant.
+        if upload_docs:
+            existing_keys = {d.get("s3_key") for d in kb_docs}
+            new_upload_docs = [
+                d for d in upload_docs if d.get("s3_key") not in existing_keys
+            ]
+            kb_docs = new_upload_docs + kb_docs
+
         web_sources = prep_web_sources(web_results, web_page_texts, MAX_WEB_SOURCES)
 
+        upload_label = (
+            f" (incl. {len(upload_docs)} uploaded document"
+            f"{'s' if len(upload_docs) != 1 else ''})"
+            if upload_docs else ""
+        )
         _emit_status(
             events,
-            f"Prepared {len(kb_docs)} unique KB docs and {len(web_sources)} web sources",
+            f"Prepared {len(kb_docs)} unique KB docs{upload_label} "
+            f"and {len(web_sources)} web sources",
         )
 
         mapped = run_map_stage(

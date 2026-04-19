@@ -74,20 +74,25 @@ function SourcesList({ sources }) {
     <div className="mt-4 pt-3 border-t border-gray-200/60">
       <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 mb-2">Sources</p>
       <div className="flex flex-wrap gap-1.5">
-        {sources.map((source, idx) => (
-          <span key={source.id || idx} className="inline-flex items-center text-[12px] bg-white text-gray-600 pl-1 pr-2.5 py-1 rounded-lg border border-gray-200/80 shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:shadow-[0_2px_4px_rgba(0,0,0,0.08)] transition-shadow">
-            <span className="w-5 h-5 rounded-md bg-emerald-100 text-emerald-700 text-[10px] font-bold flex items-center justify-center mr-1.5 shrink-0">
-              {source.id || idx + 1}
+        {sources.map((source, idx) => {
+          const rawId = source.id ?? idx + 1
+          const idStr = String(rawId)
+          const displayId = /^\d+$/.test(idStr) ? idStr : String(idx + 1)
+          return (
+            <span key={source.id || idx} className="inline-flex items-center max-w-full text-[12px] bg-white text-gray-600 pl-1 pr-2.5 py-1 rounded-lg border border-gray-200/80 shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:shadow-[0_2px_4px_rgba(0,0,0,0.08)] transition-shadow">
+              <span className="w-5 h-5 rounded-md bg-emerald-100 text-emerald-700 text-[10px] font-bold flex items-center justify-center mr-1.5 shrink-0 overflow-hidden">
+                {displayId}
+              </span>
+              {source.url ? (
+                <a href={source.url} target="_blank" rel="noopener noreferrer" className="hover:text-emerald-700 hover:underline truncate max-w-[200px]">
+                  {source.title || 'Source'}
+                </a>
+              ) : (
+                <span className="truncate max-w-[200px]">{source.title || 'Document'}</span>
+              )}
             </span>
-            {source.url ? (
-              <a href={source.url} target="_blank" rel="noopener noreferrer" className="hover:text-emerald-700 hover:underline truncate max-w-[200px]">
-                {source.title || 'Source'}
-              </a>
-            ) : (
-              <span className="truncate max-w-[200px]">{source.title || 'Document'}</span>
-            )}
-          </span>
-        ))}
+          )
+        })}
       </div>
     </div>
   )

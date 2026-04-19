@@ -363,7 +363,113 @@ def agent_node(state: DecipherAgentState) -> dict:
                 "just re-read a URL from the previous turn's sources. The user "
                 "wants fresh retrieval on this specific subtopic."
             )
-        if requires_kb:
+        upload_primary = bool(intent_plan.get("upload_primary"))
+        if upload_primary and uploaded_files:
+            # Upload-anchored path. Always call upload_analyzer once per
+            # attached file. When the user asked for depth ("in detail",
+            # "elaborate") OR the upload is in a domain the KB covers
+            # (USAID dev topics), ADDITIONALLY run KB + web search on a
+            # topic extracted from the upload preview — so the writer has
+            # outside context to draw on. KB/web queries intentionally
+            # avoid the filename (filenames collide with unrelated KB
+            # docs) and use preview-derived topic words instead.
+            file_specs: list[tuple[str, str]] = []
+            for uf in uploaded_files:
+                fid = (uf.get("file_id") or uf.get("id") or "").strip()
+                fname = (uf.get("filename") or "").strip()
+                if fid:
+                    file_specs.append((fid, fname or fid))
+            names = [fname for _fid, fname in file_specs]
+            names_hint = ", ".join(names[:5]) or "the attached file"
+
+            upload_depth = (intent_plan.get("upload_depth") or "concise").lower()
+            upload_in_domain = bool(intent_plan.get("upload_in_domain"))
+            augment_with_external = (
+                upload_depth == "detailed" or upload_in_domain
+            )
+
+            preview_topic = ""
+            if augment_with_external:
+                preview_tokens: list[str] = []
+                for uf in uploaded_files:
+                    pv = (uf.get("text_preview") or "").strip()
+                    if pv:
+                        preview_tokens.append(pv[:200])
+                preview_topic = " ".join(preview_tokens)[:260].strip()
+
+            upload_lines = [
+                f'  - upload_analyzer with {{"file_id": "{fid}", '
+                f'"question": "{search_target}"}}  # {fname}'
+                for fid, fname in file_specs
+            ]
+            extra_lines: list[str] = []
+            if augment_with_external and preview_topic:
+                safe_topic = preview_topic.replace('"', "'")[:200]
+                extra_lines.append(
+                    f'  - knowledge_base_search with '
+                    f'query="{safe_topic}"  # related USAID docs'
+                )
+                extra_lines.append(
+                    f'  - web_search with '
+                    f'query="{safe_topic}"  # related external sources'
+                )
+
+            all_lines = upload_lines + extra_lines
+            total_calls = len(all_lines)
+
+            if total_calls == 1 and not extra_lines:
+                fid, _ = file_specs[0]
+                calls_text = (
+                    f'one tool_call only — upload_analyzer with '
+                    f'{{"file_id": "{fid}", "question": "{search_target}"}}'
+                )
+            else:
+                calls_text = (
+                    f"emit {total_calls} PARALLEL tool_calls in this "
+                    f"SAME turn:\n" + "\n".join(all_lines)
+                )
+
+            depth_note = ""
+            if augment_with_external:
+                if upload_depth == "detailed":
+                    depth_note = (
+                        " The user asked for DEPTH on an upload, so ALSO "
+                        "run KB + web search on the upload's topic. Use "
+                        "KB/web ONLY to enrich or contextualize the "
+                        "upload — never let them override what the file "
+                        "itself says. If KB/web results are clearly off-"
+                        "topic (filename collision, unrelated domain), "
+                        "the synthesizer will ignore them."
+                    )
+                else:
+                    depth_note = (
+                        " The upload looks in-domain, so ALSO run a light "
+                        "KB + web probe on the upload's topic to find "
+                        "related evidence. The file is still the primary "
+                        "anchor — only cite KB/web if clearly on-topic."
+                    )
+            else:
+                depth_note = (
+                    " Do NOT call knowledge_base_search — short upload-"
+                    "anchored queries do not carry enough signal to "
+                    "search the KB, and filenames frequently collide "
+                    "with unrelated KB documents. Do NOT call web_search "
+                    "either — the answer must come from the attached "
+                    "file(s)."
+                )
+
+            user_prompt += (
+                f"\n\nNote: The user attached {len(file_specs)} document"
+                f"{'s' if len(file_specs) != 1 else ''} "
+                f"({names_hint}). MANDATORY first turn: {calls_text}."
+                f"{depth_note}"
+                " After the tool_call(s) return, hand off to the "
+                "synthesizer with `ready_to_synthesize: true` and "
+                "outline_hints drawn from what the document(s) "
+                "actually cover."
+                f"{followup_note}"
+            )
+        elif requires_kb:
             user_prompt += (
                 f"\n\nNote: The router classified this query as RESEARCH and "
                 f"flagged it as in-domain for the USAID development knowledge "
