@@ -40,8 +40,11 @@ def tool_executor_node(state: DecipherAgentState) -> dict:
     accumulated_sources: list[dict] = list(state.get("sources", []))
     accumulated_chunks: list[dict] = list(state.get("retrieved_chunks", []))
     accumulated_web: list[dict] = list(state.get("web_results", []))
+    accumulated_deep: dict = dict(state.get("deep_read_texts", {}) or {})
+    accumulated_webpage: dict = dict(state.get("web_page_texts", {}) or {})
 
     kb_search_s3_keys: list[str] = []
+    web_search_urls: list[tuple[str, str]] = []
 
     for tc in tool_calls:
         call_id = tc.get("id", "?")
@@ -76,12 +79,21 @@ def tool_executor_node(state: DecipherAgentState) -> dict:
                 _accumulate_context(
                     tool_name, parsed_output,
                     accumulated_chunks, accumulated_sources, accumulated_web,
+                    accumulated_deep, accumulated_webpage,
                 )
                 if tool_name == "knowledge_base_search":
-                    for r in parsed_output.get("results", []):
+                    full_chunks = parsed_output.get("full_chunks") or parsed_output.get("results", [])
+                    for r in full_chunks:
                         sk = r.get("s3_key", "")
                         if sk and sk not in kb_search_s3_keys:
                             kb_search_s3_keys.append(sk)
+                elif tool_name == "web_search":
+                    full_results = parsed_output.get("full_results") or parsed_output.get("results", [])
+                    for r in full_results:
+                        u = r.get("url", "")
+                        t = r.get("title", "")
+                        if u and all(u != x[0] for x in web_search_urls):
+                            web_search_urls.append((u, t))
             except (json.JSONDecodeError, Exception):
                 pass
 
@@ -111,11 +123,18 @@ def tool_executor_node(state: DecipherAgentState) -> dict:
             "details": _safe_details(tool_name, output),
         })
 
-    if kb_search_s3_keys and state.get("extended_thinking"):
+    if kb_search_s3_keys:
         _auto_deep_read(
             kb_search_s3_keys, query,
             new_messages, new_tool_log, events,
-            accumulated_sources,
+            accumulated_sources, accumulated_deep,
+        )
+
+    if web_search_urls:
+        _auto_web_page_read(
+            web_search_urls, query,
+            new_messages, new_tool_log, events,
+            accumulated_sources, accumulated_webpage,
         )
 
     result: dict = {
@@ -130,6 +149,10 @@ def tool_executor_node(state: DecipherAgentState) -> dict:
         result["sources"] = accumulated_sources
     if accumulated_web:
         result["web_results"] = accumulated_web
+    if accumulated_deep:
+        result["deep_read_texts"] = accumulated_deep
+    if accumulated_webpage:
+        result["web_page_texts"] = accumulated_webpage
 
     return result
 
@@ -141,15 +164,18 @@ def _auto_deep_read(
     tool_log: list[ToolCallRecord],
     events: list[dict],
     sources: list[dict],
+    deep_read_texts: dict,
 ) -> None:
     """Automatically batch deep-read top KB documents after a search."""
     call_id = f"auto-{uuid.uuid4().hex[:6]}"
+
+    top_keys = s3_keys[:8]
 
     events.append({
         "type": "tool_call",
         "tool": "batch_document_analysis",
         "input": {
-            "documents": len(s3_keys),
+            "documents": len(top_keys),
             "focus": focus,
         },
         "id": call_id,
@@ -157,7 +183,7 @@ def _auto_deep_read(
 
     start_ms = time.time()
     try:
-        output = batch_deep_read(s3_keys, focus)
+        output = batch_deep_read(top_keys, focus)
     except Exception as e:
         sys.stderr.write(f"[auto_deep_read] error: {e}\n")
         output = json.dumps({"error": str(e)})
@@ -168,7 +194,7 @@ def _auto_deep_read(
     messages.append({
         "role": "tool_result",
         "tool_name": "batch_document_analysis",
-        "tool_input": {"s3_keys": s3_keys, "focus": focus},
+        "tool_input": {"s3_keys": top_keys, "focus": focus},
         "tool_output": output,
         "id": call_id,
     })
@@ -176,7 +202,7 @@ def _auto_deep_read(
     tool_log.append({
         "id": call_id,
         "tool_name": "batch_document_analysis",
-        "tool_input": {"documents": len(s3_keys), "focus": focus},
+        "tool_input": {"documents": len(top_keys), "focus": focus},
         "tool_output": output,
         "summary": summary,
         "duration_ms": duration_ms,
@@ -184,6 +210,7 @@ def _auto_deep_read(
 
     try:
         parsed = json.loads(output)
+        analysis_text = parsed.get("analysis", "")
         for sk in parsed.get("s3_keys_analyzed", []):
             existing_keys = {s.get("s3_key") for s in sources}
             if sk not in existing_keys:
@@ -192,6 +219,8 @@ def _auto_deep_read(
                     "title": sk.split("/")[-1].replace(".txt", ""),
                     "s3_key": sk,
                 })
+            if analysis_text and sk not in deep_read_texts:
+                deep_read_texts[sk] = analysis_text
     except (json.JSONDecodeError, Exception):
         pass
 
@@ -202,6 +231,111 @@ def _auto_deep_read(
         "summary": summary,
         "details": _safe_details("batch_document_analysis", output),
     })
+
+
+_AUTHORITATIVE_DOMAINS = (
+    "who.int", "worldbank.org", "brookings.edu", "un.org", "unicef.org",
+    "unesco.org", "undp.org", "usaid.gov", "pmc.ncbi.nlm.nih.gov",
+    "ncbi.nlm.nih.gov", "nih.gov", "nature.com", "sciencedirect.com",
+    "thelancet.com", "bmj.com", "reuters.com", "bbc.com", "bbc.co.uk",
+    "oecd.org", "imf.org", "wfp.org", "unhcr.org", "cdc.gov",
+    "frontiersin.org", "wiley.com", "springer.com", "sagepub.com",
+    "plos.org", "jstor.org", "tandfonline.com", "cambridge.org",
+    "oxfordjournals.org", "ifpri.org", "odi.org",
+)
+
+
+def _is_authoritative(url: str) -> bool:
+    url_lower = url.lower()
+    return any(dom in url_lower for dom in _AUTHORITATIVE_DOMAINS)
+
+
+def _auto_web_page_read(
+    urls_with_titles: list[tuple[str, str]],
+    focus: str,
+    messages: list[dict],
+    tool_log: list[ToolCallRecord],
+    events: list[dict],
+    sources: list[dict],
+    web_page_texts: dict,
+) -> None:
+    """Automatically read the top 2-3 authoritative web pages after a web_search."""
+    from app.services.decipher_agent.tools.web_page_read import web_page_read
+
+    authoritative = [(u, t) for u, t in urls_with_titles if _is_authoritative(u)]
+    targets = authoritative[:3]
+    if len(targets) < 2:
+        for u, t in urls_with_titles:
+            if (u, t) not in targets and not any(u == x[0] for x in targets):
+                targets.append((u, t))
+            if len(targets) >= 3:
+                break
+
+    targets = [(u, t) for u, t in targets if u not in web_page_texts][:3]
+
+    if not targets:
+        return
+
+    for url, title in targets:
+        call_id = f"auto-{uuid.uuid4().hex[:6]}"
+
+        events.append({
+            "type": "tool_call",
+            "tool": "web_page_read",
+            "input": {"url": url, "focus": focus},
+            "id": call_id,
+        })
+
+        start_ms = time.time()
+        try:
+            output = web_page_read({"url": url, "focus": focus})
+        except Exception as e:
+            sys.stderr.write(f"[auto_web_page_read] error for {url}: {e}\n")
+            output = json.dumps({"error": str(e), "url": url})
+        duration_ms = int((time.time() - start_ms) * 1000)
+
+        summary = _summarize_output("web_page_read", output)
+
+        messages.append({
+            "role": "tool_result",
+            "tool_name": "web_page_read",
+            "tool_input": {"url": url, "focus": focus},
+            "tool_output": output,
+            "id": call_id,
+        })
+
+        tool_log.append({
+            "id": call_id,
+            "tool_name": "web_page_read",
+            "tool_input": {"url": url, "focus": focus},
+            "tool_output": output,
+            "summary": summary,
+            "duration_ms": duration_ms,
+        })
+
+        try:
+            parsed = json.loads(output)
+            if "error" not in parsed:
+                existing_urls = {s.get("url") for s in sources}
+                if url not in existing_urls:
+                    sources.append({
+                        "id": str(len(sources) + 1),
+                        "title": title or (url.split("/")[-1][:80] or url[:80]),
+                        "url": url,
+                    })
+                analysis = parsed.get("analysis", "")
+                if analysis:
+                    web_page_texts[url] = analysis
+        except (json.JSONDecodeError, Exception):
+            pass
+
+        events.append({
+            "type": "tool_result",
+            "tool": "web_page_read",
+            "id": call_id,
+            "summary": summary,
+            "details": _safe_details("web_page_read", output),
+        })
 
 
 def _summarize_batch_output(output: str) -> str:
@@ -277,10 +411,21 @@ def _accumulate_context(
     chunks: list[dict],
     sources: list[dict],
     web_results: list[dict],
+    deep_read_texts: dict,
+    web_page_texts: dict,
 ) -> None:
     """Accumulate results into shared state for final answer assembly."""
     if tool_name == "knowledge_base_search":
-        for r in parsed.get("results", []):
+        full_chunks = parsed.get("full_chunks") or parsed.get("results", [])
+        seen_chunk_ids = {
+            (c.get("s3_key", ""), c.get("chunk_id", ""))
+            for c in chunks
+        }
+        for r in full_chunks:
+            key = (r.get("s3_key", ""), r.get("chunk_id", ""))
+            if key in seen_chunk_ids:
+                continue
+            seen_chunk_ids.add(key)
             chunks.append(r)
             if r.get("doc_title") and r.get("doc_title") != "Unknown":
                 existing_keys = {s.get("s3_key") for s in sources}
@@ -293,7 +438,14 @@ def _accumulate_context(
                     })
 
     elif tool_name == "web_search":
-        for r in parsed.get("results", []):
+        full_results = parsed.get("full_results") or parsed.get("results", [])
+        seen_urls = {w.get("url") for w in web_results if w.get("url")}
+        for r in full_results:
+            url = r.get("url", "")
+            if url and url in seen_urls:
+                continue
+            if url:
+                seen_urls.add(url)
             web_results.append(r)
 
     elif tool_name == "document_deep_read":
@@ -306,6 +458,9 @@ def _accumulate_context(
                     "title": s3_key.split("/")[-1],
                     "s3_key": s3_key,
                 })
+            analysis = parsed.get("analysis") or parsed.get("full_text") or ""
+            if analysis:
+                deep_read_texts[s3_key] = analysis
 
     elif tool_name == "web_page_read":
         url = parsed.get("url", "")
@@ -314,9 +469,12 @@ def _accumulate_context(
             if url not in existing_urls:
                 sources.append({
                     "id": str(len(sources) + 1),
-                    "title": url.split("/")[-1][:80] or url[:80],
+                    "title": parsed.get("title", "") or url.split("/")[-1][:80] or url[:80],
                     "url": url,
                 })
+            analysis = parsed.get("analysis") or parsed.get("content") or parsed.get("text") or ""
+            if analysis:
+                web_page_texts[url] = analysis
 
 
 _KB_SEARCH_PUBLIC_FIELDS = {"doc_title", "text_preview", "region", "country", "rank"}

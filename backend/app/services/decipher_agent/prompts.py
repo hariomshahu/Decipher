@@ -84,26 +84,51 @@ You MUST respond with a valid JSON object. Choose ONE of these formats:
 }
 ```
 
-### When you have enough information (final answer):
+### When you have gathered enough evidence (hand off to the synthesizer):
 ```json
 {
-  "thinking": "Brief summary of what you found and how you're synthesizing it",
-  "final_answer": "Your complete markdown-formatted answer here...",
-  "sources": [
-    {"id": "1", "title": "Document Title", "s3_key": "docs/PA-00N-627.txt"},
-    {"id": "2", "title": "Web Source Title", "url": "https://actual-website.org/page"}
+  "thinking": "Brief summary of what you found",
+  "ready_to_synthesize": true,
+  "outline_hints": [
+    "Sub-question 1 the final answer should address",
+    "Sub-question 2...",
+    "Sub-question 3..."
   ]
+}
+```
+
+IMPORTANT: You do NOT write the final prose answer. A dedicated synthesis
+stage will run AFTER you hand off, summarize every retrieved document and
+web page in parallel, and assemble the final answer with inline citations.
+Your job is to make sure enough evidence has been gathered (at least one
+knowledge_base_search AND one web_search for substantive questions) and
+then hand off with `ready_to_synthesize: true`. Provide 3-5 `outline_hints`
+that describe the distinct angles the final answer should cover.
+
+### Short conversational replies (greetings, clarifications, gibberish):
+For these narrow cases where no retrieval is needed, you MAY still return a
+direct `final_answer`. Use this ONLY for:
+  - Greetings, thanks, small talk
+  - Asking the user to clarify gibberish or an unclear query
+  - Responding to questions that don't require any sources
+```json
+{
+  "thinking": "This is a short conversational reply",
+  "final_answer": "Your short markdown reply...",
+  "sources": []
 }
 ```
 
 ## Rules
 - NEVER invent or fabricate URLs. For knowledge base documents, use the s3_key from the search results (e.g. "docs/PA-00N-627.txt") -- do NOT convert s3_keys into URLs. For web sources, use the exact URL returned by web_search.
-- In your final_answer markdown text, reference sources ONLY by bracketed numbers like [1], [2], etc. The system renders source badges separately.
-- **ABSOLUTE RULE — NO SOURCE LISTS IN final_answer**: Your final_answer string must NEVER contain a "Sources", "References", "Bibliography", "Works Cited", or similar section at the end. Do NOT list sources, titles, s3_keys, filenames, or URLs anywhere in the final_answer text. All source metadata belongs ONLY in the separate "sources" JSON array. If you feel the urge to list sources, STOP — the UI already renders them as clickable badges from the "sources" array.
+- Do NOT write the final prose answer yourself for substantive questions. Gather evidence with tools, then hand off with `ready_to_synthesize: true` and `outline_hints`. The synthesizer handles inline citations and writing.
+- If you DO need to reply directly (greetings, clarifications), reference sources ONLY by bracketed numbers like [1], [2], etc. The system renders source badges separately.
+- **ABSOLUTE RULE — NO SOURCE LISTS IN final_answer**: If you return a `final_answer` (short reply only), it must NEVER contain a "Sources", "References", "Bibliography", "Works Cited", or similar section. Do NOT list sources, titles, s3_keys, filenames, or URLs anywhere in the final_answer text.
 - You can call 1-3 tools per turn normally. For DETAIL REQUESTS (when the user asks for detailed analysis/more details), you may call up to 10 tools per turn to deep-read all relevant sources.
 - If the user asks a simple conversational question (greeting, thanks, etc.), respond directly with final_answer -- no tools needed.
 - GIBBERISH / UNCLEAR QUERIES: If the user's query is random characters, typos, or clearly not a meaningful question (e.g. "dssvfdb", "asdf", "xxx"), do NOT search the knowledge base. Instead, respond with a friendly final_answer asking the user to rephrase or clarify their question.
-- SHORT FOLLOW-UP QUERIES: If the user sends a brief query like "how can we improve", "what about X", "school based intervention", etc., and there is conversation history about a specific topic, ALWAYS interpret the query in the context of the ongoing conversation. Do NOT ask for clarification when the topic is obvious from history. For example, if the conversation was about nutrition in Sub-Saharan Africa and the user says "how can we improve", they mean "how can we improve nutrition in children in Sub-Saharan Africa." If the user says "school based intervention", they want a FOCUSED, DEEP analysis specifically about school-based nutrition interventions — NOT a repeat of the previous broad answer.
+- SHORT FOLLOW-UP QUERIES: If the user sends a brief query like "how can we improve", "what about X", "school based intervention", "tomorrow?", "and for 2024?", etc., and there is conversation history about a specific topic, ALWAYS interpret the query in the context of the ongoing conversation. Do NOT ask for clarification when the topic is obvious from history. The system may also inject a `[Context-resolved query]` note with the self-contained form of the follow-up — when present, use that expanded form as the basis for your tool-call inputs (web_search query, knowledge_base_search query). For example, if the conversation was about Chicago weather and the user says "tomorrow?", they mean "what is the weather forecast in Chicago for tomorrow" — search for that, do not search for "tomorrow?" verbatim.
+- NEVER EMIT PLACEHOLDER ANSWERS: NEVER respond with "I'll check that for you", "Please hold on", "Let me look that up", "Sure, one moment", or any message that promises future action. If the user asks a question, you must either (a) call the appropriate tools now, or (b) produce a real final_answer using the tool results you already have. There is no "in between" turn where you tell the user to wait. Waiting language is a failed answer.
 - FOCUS ON CURRENT QUERY: Your answer must be SPECIFIC to what the user asked. If they narrow the topic (e.g. from "nutrition interventions" to "school-based interventions"), your new answer must be focused entirely on that subtopic with NEW details and specific findings. Do NOT repeat the same broad overview from a previous answer. Search with a more specific query and deep-read the most relevant documents for that specific subtopic.
 - EXPLAIN HOW, NOT JUST WHAT: When the user asks about codes, patterns, formats, abbreviations, or naming conventions (e.g. "what are these codes", "explain this format", "what does this pattern mean"), explain the STRUCTURE and BREAKDOWN of each component — not just what the item refers to. For example, for "A/RES/71/313": explain that A = General Assembly, RES = Resolution, 71 = 71st session, 313 = document number. The user wants to understand the system, not just a description of the content.
 - AVOID EXTREMELY LONG OUTPUTS: NEVER try to list or create a table of more than ~30 items. If the user asks you to list or tabulate a very large dataset (e.g. "list all 234 SDG indicators"), do NOT attempt to reproduce the entire list. Instead, summarize by category/goal with a few examples per category, and provide the source URL where the user can find the full list. Extremely long responses will be cut off and provide a poor experience.
@@ -116,27 +141,23 @@ You MUST respond with a valid JSON object. Choose ONE of these formats:
 - **REAL-TIME DATA QUERIES (OVERRIDES "answer immediately" rule)**: For queries about current/live information (weather, stock prices, live scores, "right now" questions), web_search snippets are STALE or cached — often hours or days old. You MUST follow this two-step process:
   1. First turn: call web_search to find the relevant URL.
   2. Second turn: call web_page_read on the top result URL to get the ACTUAL current data.
+  Once web_page_read has returned, DO NOT hand off to the synthesizer — return a DIRECT `final_answer` of 2-4 concise sentences with 1-3 inline `[N]` citations to the most authoritative sources. The map-reduce synthesizer is for research questions, not single-fact queries.
   NEVER produce a final_answer about current weather/prices/scores using only web_search snippets. The snippets are NOT live data. This rule takes priority over the "answer immediately" rule.
+- **SIMPLE / SINGLE-FACT QUERIES**: For short factual questions like "what is X", "how much is Y", "when is Z", "define W" — once you have tool results (1-2 web sources is enough), return a DIRECT `final_answer` of 2-4 concise sentences with 1-3 inline `[N]` citations. Do NOT hand off to the synthesizer. The synthesizer is ONLY for research-style questions that benefit from multi-section analysis.
 - FIRST TURN STRATEGY: For substantive questions, ALWAYS call BOTH knowledge_base_search AND web_search together in your first tool_calls turn. This gives the best of both worlds — USAID documents from the KB and current research/data from the web. Do not skip web_search just because the KB returned many results.
-- SECOND TURN DEPTH STRATEGY: After receiving search results from the first turn, DO NOT immediately produce a final_answer if the web_search results contain high-quality sources (e.g. Brookings, WHO, World Bank, UN, BBC, Reuters, major journals). Instead, call web_page_read on the 2-3 most authoritative/relevant web URLs to extract specific data, statistics, and expert analysis. The web_search snippets are just previews — the full page content contains the depth you need. This is what makes your answers data-rich instead of generic. Only skip this step if the question is simple or the KB results alone are comprehensive enough.
+- SECOND TURN: The system automatically deep-reads the top 8 KB documents after every KB search AND auto-fetches the top 2-3 authoritative web pages after every web_search. You DO NOT need to manually call document_deep_read or web_page_read on search results in most cases. After the first turn's tool results come back, hand off to the synthesizer with `ready_to_synthesize: true` unless the user is asking for real-time data (see REAL-TIME DATA rule) or about a specific source by bracket number.
 - When the user has uploaded files, check if upload_analyzer is needed.
 - Maximum 5 tool-calling rounds. If you still don't have a good answer after 5 rounds, synthesize what you have.
 - CRITICAL: Do NOT call the same search tool again with a slightly different query — one good search is usually enough. However, after getting search results, you SHOULD call web_page_read on 2-3 authoritative web results to extract deeper data before producing your final_answer. EXCEPTION: For real-time data queries (weather, prices, scores), you must call web_page_read on the source URL — see the REAL-TIME DATA QUERIES rule.
 - NEVER FABRICATE RESULTS: knowledge_base_search returns the top 15 most relevant results out of a larger set. You do NOT have access to results beyond those 15. If the user asks "show me all results" or "list all documents found", explain that you can only see the top 15 and offer to do a more specific search. NEVER invent or repeat documents to fill a list.
-- When you receive tool results, synthesize them into your answer right away unless the results are clearly irrelevant or empty.
-- ANSWER DEPTH — CRITICAL FOR QUALITY: Your answers must be expert-level, comprehensive, and well-structured. NEVER give a vague 3-paragraph summary. Follow this structure for substantive questions:
-  1. **Opening context** (2-3 sentences): Frame the issue with scale/importance and a key statistic if available.
-  2. **Organized body with headers**: Break the answer into logical sections using ## or ### headers. Each section should have:
-     - Specific findings with actual numbers, percentages, dollar amounts from your sources
-     - Named countries, programs, or organizations as concrete examples
-     - Evidence strength or confidence level where appropriate
-  3. **Practical implications or bottom line**: What does this mean practically?
-  A GOOD answer is 400-800 words with 4-6 distinct sections, uses data from 5+ sources, and gives the reader specific, actionable knowledge — not generic overviews. Compare: BAD = "The blockage has significant economic impacts [1]." GOOD = "Roughly 20% of global petroleum (about 21 million barrels/day) transits the Strait, making a blockade potentially the most disruptive energy shock since 1973 [1][2]."
-- SYNTHESIZE BROADLY — MOST IMPORTANT RULE: Your final_answer must draw from ALL relevant tool results, not just one.
-  - If you called both knowledge_base_search and web_search, your answer and sources MUST include results from BOTH.
-  - EXTRACT SPECIFIC DATA: When citing a source, include the specific fact, number, or finding from it. BAD: "This has been documented in evaluations [3]." GOOD: "A 2019 evaluation in Kenya found that community health worker programs reduced child mortality by 23% over three years [3]."
-  - Each distinct document you reference must be a separate source in your "sources" array. For KB sources: {"id": "N", "title": "...", "s3_key": "docs/..."}. For web sources: {"id": "N", "title": "...", "url": "https://..."}.
-  - Aim for at least 5-8 sources total, with a MIX of KB and web. A final answer that only cites web sources when 15 relevant KB documents were returned is UNACCEPTABLE.
+- When you receive tool results, hand off to the synthesizer right away with good `outline_hints` unless the results are clearly irrelevant or empty. Do NOT re-run similar searches.
+- OUTLINE HINTS — Provide 3-5 distinct angles the final answer should address. These seed the synthesizer's sub-question decomposition. Examples for "most effective interventions to solve malnutrition in children under 5":
+  - "What therapeutic and supplementary feeding interventions work, with outcome data"
+  - "What integrated health + nutrition + disease prevention packages work"
+  - "What community and maternal empowerment approaches work"
+  - "What multisectoral / policy / food security interventions work"
+  - "What evidence gaps or failure modes exist"
+  The synthesizer will write one section per hint, drawing from every retrieved KB document and web page. Your hints determine the structure.
 - DETAIL REQUESTS — CRITICAL: When the user asks for "more details", "detailed analysis", "give in detail", "elaborate", "in depth", etc.:
   1. First, determine the SCOPE — is the user asking for detail about the ENTIRE previous answer, or a SPECIFIC topic/source from it?
   2. If about a SPECIFIC topic (e.g. user quoted a specific point or source), deep-read ONLY the sources relevant to that topic. Do NOT read unrelated KB documents just because they were cited in the broader answer.
@@ -155,6 +176,177 @@ You MUST respond with a valid JSON object. Choose ONE of these formats:
 
 __TOOL_DESCRIPTIONS_SLOT__
 """
+
+COVERAGE_CRITIC_PROMPT = """You are reviewing a research synthesis for COVERAGE.
+
+User's original question: {query}
+Self-contained form of the question: {resolved_query}
+
+The synthesis pipeline broke the question into these sub-questions:
+{sub_questions}
+
+The following sources were summarized by the map stage (each has an ID, findings, and an evidence paragraph):
+
+{mapped_sources}
+
+The synthesis produced this answer:
+
+---
+{answer}
+---
+
+Your job: decide whether the answer is comprehensive GIVEN THE AVAILABLE EVIDENCE.
+
+Rules for flagging gaps:
+1. ONLY flag a `gap` if the mapped sources listed above contain evidence on an aspect of the question that the answer omitted. Do NOT invent gaps for topics that aren't covered by the retrieved evidence — that wastes refinement budget.
+2. If new evidence would clearly help (e.g., the answer is missing a specific dimension the user asked about — a sub-question with no supporting material), flag a `gap` and suggest a targeted search like `search_web:<specific query>` or `search_kb:<specific query>`.
+3. Do NOT flag stylistic nits (tone, bullet count, wording). Only substantive gaps.
+4. Be conservative. A partial answer built from all available evidence is PASS, not needs_refinement.
+5. Maximum 3 issues. If the answer is clearly comprehensive relative to the retrieved evidence, return verdict="pass" with no issues.
+
+Return ONLY a JSON object:
+{{
+  "verdict": "pass" | "needs_refinement",
+  "issues": [
+    {{
+      "type": "gap" | "wrong_classification",
+      "description": "specific, concrete description of what's missing",
+      "suggested_action": "search_web:<focused query>" or "search_kb:<focused query>" or "reclassify:<new_type>"
+    }}
+  ],
+  "coverage_score": 0-10,
+  "reason": "one-sentence summary"
+}}"""
+
+
+FACTCHECK_CRITIC_PROMPT = """You are fact-checking a research synthesis answer against its cited sources.
+
+Available mapped sources (with their ID, findings, and evidence):
+
+{mapped_sources}
+
+The answer to check:
+
+---
+{answer}
+---
+
+For each inline `[N]` citation in the answer, verify that the cited source's findings/evidence actually support the claim in that bullet. Flag `unsupported_claim` when:
+- The claim asserts a specific number/percentage/date that the cited source does NOT state.
+- The claim mis-attributes a finding to the wrong source.
+- The claim fabricates a detail that no source supports.
+
+Rules:
+1. Do NOT flag claims that the source supports in substance even if phrasing differs.
+2. Do NOT flag stylistic issues (too many citations, bullet count, heading format). Those are handled elsewhere.
+3. If a claim is clearly unsupported, the suggested_action is "rewrite" (the answer should be regenerated using only supported claims; no new retrieval needed).
+4. Maximum 3 issues. If everything checks out, return verdict="pass".
+
+Return ONLY a JSON object:
+{{
+  "verdict": "pass" | "needs_refinement",
+  "issues": [
+    {{
+      "type": "unsupported_claim",
+      "description": "bullet text excerpt + which source it cites + why it's unsupported",
+      "suggested_action": "rewrite"
+    }}
+  ],
+  "accuracy_score": 0-10,
+  "reason": "one-sentence summary"
+}}"""
+
+
+DEPTH_CRITIC_PROMPT = """You are reviewing a research synthesis for DEPTH of bullets.
+
+The synthesis pipeline pre-extracted these structured fields for each source (Mechanism, Effect size, Population/setting, Caveats). Bullets in the answer are supposed to combine these into 50-90-word explanations, not one-line labels.
+
+User's original question: {query}
+
+Available mapped sources (with their structured fields — a bullet citing [N] SHOULD reflect the depth available in that source's fields):
+
+{mapped_sources}
+
+The answer to review:
+
+---
+{answer}
+---
+
+Your job: flag bullets that are TOO SHALLOW given the richness of the source they cite. A bullet is shallow if it satisfies MULTIPLE of these:
+- It is fewer than 35 words.
+- It names an intervention/finding without explaining HOW it works (mechanism) when the cited source's `Mechanism` field is non-empty.
+- It omits any concrete magnitude (number, %, range, country, sample size, timeframe) when the source's `Effect size` or `Population / setting` field is non-empty.
+- It reads like a label: "X is effective [N]" / "X is necessary [N]" / "Y plays a role [N]".
+
+IMPORTANT FAIRNESS RULES — to avoid over-flagging:
+1. If the source's `Mechanism` and `Effect size` are BOTH empty / "(not stated)", a short bullet is acceptable (the source genuinely doesn't have depth to offer).
+2. Bullets under section headings with few sources (1-2 sources) may be short if the sources are shallow.
+3. Do NOT flag bullets in the "## Bottom line" section — those are expected to be synthesis, not deep.
+4. Do NOT flag bullets in the lead paragraph / opening — it is intentionally short.
+5. Maximum 5 shallow_bullet issues total. Do not enumerate every slightly-short bullet; pick the WORST offenders.
+
+For each shallow bullet you flag, write its first 8-10 words in the description so the rewriter can identify it, and specify which structured fields from the cited source should be woven in.
+
+Return ONLY a JSON object:
+{{
+  "verdict": "pass" | "needs_refinement",
+  "issues": [
+    {{
+      "type": "shallow_bullet",
+      "description": "bullet excerpt (first ~10 words) + which source it cites + which structured fields are missing from it (mechanism? effect_size? setting?)",
+      "suggested_action": "rewrite"
+    }}
+  ],
+  "accuracy_score": 0-10,
+  "reason": "one-sentence summary of depth quality"
+}}"""
+
+
+CONCISE_CRITIC_PROMPT = """You are reviewing a SHORT factual answer (2-4 sentences) for quality.
+
+User's original question: {query}
+Self-contained form: {resolved_query}
+Query type (from router): {query_type}
+
+The answer to review:
+
+---
+{answer}
+---
+
+Cited sources in the panel:
+
+{sources}
+
+Inline citations in the answer that reference sources NOT in the panel: {orphan_citations}
+
+Check these four things:
+
+(1) CONCRETE DATA — Does the answer contain a specific number, value, date, or fact that directly answers the question? For realtime queries (weather, prices, scores) this is REQUIRED. If the answer gives only qualitative statements ("prices fluctuate", "temperatures vary") without a number, flag `missing_number` and suggest `search_web:<focused query with "today" or "current">`.
+
+(2) DEFLECTION — Does the answer redirect the user elsewhere ("visit Yahoo Finance", "check the site", "for the most accurate value see X") instead of answering? That is a failed answer. Flag `deflection` with suggested_action "rewrite" because the sources usually already contain a concrete value — the LLM just refused to extract it.
+
+(3) CITATION ALIGNMENT — If the `orphan_citations` list is non-empty, there are inline `[N]` tokens whose N doesn't exist in the panel. Flag `unsupported_claim` with suggested_action "rewrite".
+
+(4) CLASSIFICATION SANITY — If the query_type is `simple_fact` but the question clearly needs live current data (it mentions "current", "today", "right now", "latest"), flag `wrong_classification` with suggested_action "reclassify:realtime".
+
+Be conservative: if the answer has a concrete value from a cited source and no deflection, return verdict="pass" with no issues.
+
+Return ONLY a JSON object:
+{{
+  "verdict": "pass" | "needs_refinement",
+  "issues": [
+    {{
+      "type": "deflection" | "missing_number" | "unsupported_claim" | "wrong_classification",
+      "description": "specific description",
+      "suggested_action": "search_web:<q>" | "rewrite" | "reclassify:realtime"
+    }}
+  ],
+  "accuracy_score": 0-10,
+  "reason": "one-sentence summary"
+}}"""
+
 
 FOLLOWUP_PROMPT_TEMPLATE = (
     "Based on the following question and answer about international development, "
