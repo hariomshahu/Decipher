@@ -50,6 +50,76 @@ def extract_text_from_file(file_bytes: bytes, filename: str) -> tuple[str, int]:
     return "", 0
 
 
+# User-visible message shown by the upload endpoint when a PDF contains
+# no (or only trivial) selectable text. Kept next to the detector so
+# the reason code and message stay in sync.
+IMAGE_ONLY_PDF_MESSAGE = (
+    "This PDF appears to be image-only — likely scanned pages or "
+    "exported from slide software (PowerPoint, Keynote, Google Slides). "
+    "Our uploader can only read PDFs with selectable text. Please "
+    "upload a text-based PDF (e.g. export directly to PDF from Word "
+    "or Google Docs), run the file through an OCR tool first, or "
+    "paste the content as a .txt or .docx file."
+)
+
+EMPTY_TEXT_MESSAGE = (
+    "No readable text could be extracted from the uploaded file. "
+    "The file may be empty, password-protected, or corrupted. "
+    "Please try a different file."
+)
+
+
+def diagnose_extracted_text(
+    text: str,
+    num_pages: int,
+    ext: str,
+) -> tuple[bool, str | None, str | None]:
+    """Decide whether the extracted text is usable.
+
+    Returns a 3-tuple: (is_rejectable, reason_code, user_message).
+
+    - `is_rejectable=True`  → the upload endpoint should reject with 400.
+    - `reason_code`         → short machine-readable tag for logs & the
+                              frontend (e.g. "image_only_sparse", "empty").
+    - `user_message`        → full human-readable explanation for the UI.
+
+    Heuristics:
+    - Anything with absolutely no stripped text is rejected.
+    - For PDFs specifically, we also reject when the extraction is so
+      sparse (few alphanumerics per page, or >80% punctuation/whitespace)
+      that the file is almost certainly image-only — PyPDF2 will happily
+      return page numbers or a single watermark from a slide deck, which
+      is worse than a clean "please upload a text PDF" message because
+      it causes the agent to hallucinate.
+    """
+    stripped = (text or "").strip()
+
+    if not stripped:
+        return True, "empty", EMPTY_TEXT_MESSAGE
+
+    if ext != "pdf":
+        # docx / txt either have text or raise during extraction; we
+        # don't second-guess the extractor for those formats.
+        return False, None, None
+
+    alnum = sum(1 for c in stripped if c.isalnum())
+    total = len(stripped)
+    pages = max(num_pages, 1)
+    per_page = alnum / pages
+    alnum_ratio = alnum / max(total, 1)
+
+    # Very few readable characters overall, or per page
+    if alnum < 40 or per_page < 20:
+        return True, "image_only_sparse", IMAGE_ONLY_PDF_MESSAGE
+
+    # Extraction is mostly punctuation / whitespace (e.g. bullet-point
+    # skeletons from a slide export with no actual word content)
+    if alnum_ratio < 0.20:
+        return True, "image_only_noisy", IMAGE_ONLY_PDF_MESSAGE
+
+    return False, None, None
+
+
 def _upload_s3_key(user_id: str, file_id: str) -> str:
     return f"uploads/{user_id}/{file_id}.json"
 

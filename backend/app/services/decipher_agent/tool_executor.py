@@ -476,6 +476,26 @@ def _accumulate_context(
             if analysis:
                 web_page_texts[url] = analysis
 
+    elif tool_name == "upload_analyzer":
+        # Treat the uploaded file as a first-class citable source. The
+        # synthesizer later prepends these into kb_docs so the map stage
+        # runs on `deep_read_texts[synthetic_key]` and emits proper [N]
+        # citations anchored on the upload — not on accidentally-matched
+        # KB documents.
+        filename = (parsed.get("filename") or "").strip()
+        analysis = (parsed.get("analysis") or "").strip()
+        if filename and analysis and not parsed.get("error"):
+            synthetic_key = f"upload://{filename}"
+            existing_keys = {s.get("s3_key") for s in sources}
+            if synthetic_key not in existing_keys:
+                sources.append({
+                    "id": str(len(sources) + 1),
+                    "title": filename,
+                    "s3_key": synthetic_key,
+                    "is_upload": True,
+                })
+            deep_read_texts[synthetic_key] = analysis
+
 
 _KB_SEARCH_PUBLIC_FIELDS = {"doc_title", "text_preview", "region", "country", "rank"}
 _WEB_SEARCH_PUBLIC_FIELDS = {"title", "url", "snippet", "published_date"}

@@ -202,8 +202,14 @@ def _compute_coverage_matrix(
         mapped_count = sum(1 for mtok in mapped_blob_tokens if q_tokens & mtok)
 
         total_hits = ev["kb_hits"] + ev["web_hits"] + ev["deep_hits"]
+        # A single deep-read or uploaded-file analysis is high-signal
+        # evidence — it's a full-document summary, not a snippet. Treat
+        # `deep_hits >= 1` as sufficient on its own so upload-anchored
+        # sub-questions don't trigger the "needs more evidence" nudge
+        # loop when upload_analyzer has already produced an analysis.
         sufficient = (
             mapped_count >= 1
+            or ev["deep_hits"] >= 1
             or total_hits >= 2
             or (total_hits >= 1 and ev["overlap"] >= 2)
         )
@@ -249,6 +255,31 @@ def tool_policy_for_intent(intent_plan: dict, query_type: str) -> dict:
     if intent_plan:
         effective_intent = str(intent_plan.get("intent", "")).strip().lower()
     qt = (query_type or "").strip().lower()
+
+    # Upload-primary: user attached a file and asked a short imperative.
+    # The attached document IS the anchor source. KB/web are available
+    # as AUXILIARY context — they're only blocked for the shallow
+    # "concise" depth (e.g. bare "explain" on a fresh upload), where
+    # filename collisions would pollute citations. For "detailed" or
+    # in-domain uploads, all tools are allowed so the writer can enrich
+    # the answer with outside context.
+    if (intent_plan or {}).get("upload_primary"):
+        depth = (intent_plan.get("upload_depth") or "concise").lower()
+        in_domain = bool(intent_plan.get("upload_in_domain"))
+        if depth == "detailed" or in_domain:
+            return {
+                "preferred": ["upload_analyzer",
+                              "search_knowledge_base", "web_search"],
+                "allowed":   ["upload_analyzer",
+                              "search_knowledge_base", "read_deep_document",
+                              "web_search", "web_page_read"],
+                "blocked":   [],
+            }
+        return {
+            "preferred": ["upload_analyzer"],
+            "allowed":   ["upload_analyzer", "web_search", "web_page_read"],
+            "blocked":   ["search_knowledge_base"],
+        }
 
     if effective_intent == "realtime" or qt == "realtime":
         return {
@@ -324,6 +355,13 @@ def researcher_node(state: DecipherAgentState) -> dict:
         deep_read_texts=deep_read_texts,
         mapped_sources=mapped_sources,
     )
+    # Preserve the nudge count across iterations. Without this the flag
+    # lives on the old matrix dict which we overwrite here, so `route_researcher`
+    # happily nudges again every turn and pegs the graph at the recursion
+    # limit. We cap at ONE nudge per turn regardless.
+    prior_matrix = state.get("coverage_matrix", {}) or {}
+    if prior_matrix.get("nudged"):
+        matrix["nudged"] = True
     policy = tool_policy_for_intent(intent_plan, query_type)
 
     iteration = int(_update_or_inherit(result, state, "iteration") or 0)
