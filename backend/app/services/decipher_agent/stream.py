@@ -94,6 +94,24 @@ def run_decipher_agent(
     }
 
     final_state: dict = {}
+    answer_yielded = False
+
+    def _clean_and_build_answer_event(raw_answer: str, raw_sources: list[dict]) -> dict:
+        """Apply the trailing-source/URL-leak scrubbing used on the final
+        answer, then assemble the SSE answer event. Extracted so both the
+        early-yield path (verifier-approved) and the late-yield fallback
+        (empty answer, error) use identical post-processing."""
+        cleaned = _TRAILING_SOURCES_RE.sub("", raw_answer or "")
+        cleaned = _TRAILING_NUMBERED_REFS_RE.sub("", cleaned)
+        cleaned = _INLINE_SOURCE_REFS_RE.sub("", cleaned)
+        cleaned = _S3_KEY_LEAK_RE.sub("", cleaned)
+        cleaned = _URL_LEAK_RE.sub("", cleaned)
+        cleaned = cleaned.rstrip()
+        return {
+            "type": "answer",
+            "content": cleaned,
+            "sources": _enrich_sources_with_urls(raw_sources or []),
+        }
 
     try:
         for event in graph.stream(initial_state, stream_mode="updates"):
@@ -112,6 +130,30 @@ def run_decipher_agent(
                 if state_update.get("followup_questions"):
                     final_state["followup_questions"] = state_update["followup_questions"]
 
+                # Yield the answer event the moment the verifier approves
+                # (or hits budget-exhausted, which also stamps verdict=pass),
+                # so the user sees the final text while the followups node
+                # is still doing its ~2 s Nova call. Clarifier also produces
+                # a terminal answer and routes directly to followups.
+                if (
+                    not answer_yielded
+                    and final_state.get("answer")
+                    and node_name in ("verifier", "critic", "clarifier")
+                ):
+                    report = state_update.get("verification_report") or {}
+                    verdict = report.get("verdict", "")
+                    legacy_verdict = state_update.get("critic_verdict", "")
+                    if (
+                        node_name == "clarifier"
+                        or verdict == "pass"
+                        or legacy_verdict == "pass"
+                    ):
+                        yield _clean_and_build_answer_event(
+                            final_state["answer"],
+                            final_state.get("sources", []),
+                        )
+                        answer_yielded = True
+
     except Exception as e:
         sys.stderr.write(f"Decipher Agent graph error: {e}\n")
         sys.stderr.flush()
@@ -122,29 +164,23 @@ def run_decipher_agent(
         yield {"type": "done"}
         return
 
-    answer = final_state.get("answer", "")
-    answer = _TRAILING_SOURCES_RE.sub("", answer)
-    answer = _TRAILING_NUMBERED_REFS_RE.sub("", answer)
-    answer = _INLINE_SOURCE_REFS_RE.sub("", answer)
-    answer = _S3_KEY_LEAK_RE.sub("", answer)
-    answer = _URL_LEAK_RE.sub("", answer)
-    answer = answer.rstrip()
-    sources = _enrich_sources_with_urls(final_state.get("sources", []))
+    if not answer_yielded:
+        raw_answer = final_state.get("answer", "")
+        if raw_answer:
+            yield _clean_and_build_answer_event(
+                raw_answer, final_state.get("sources", []),
+            )
+        else:
+            yield {
+                "type": "answer",
+                "content": (
+                    "I wasn't able to find a satisfactory answer. "
+                    "Please try rephrasing your question."
+                ),
+                "sources": [],
+            }
+
     followups = final_state.get("followup_questions", [])
-
-    if answer:
-        yield {
-            "type": "answer",
-            "content": answer,
-            "sources": sources,
-        }
-    else:
-        yield {
-            "type": "answer",
-            "content": "I wasn't able to find a satisfactory answer. Please try rephrasing your question.",
-            "sources": [],
-        }
-
     if followups:
         yield {"type": "followup_questions", "questions": followups}
 
