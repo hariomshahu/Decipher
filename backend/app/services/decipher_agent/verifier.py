@@ -857,7 +857,10 @@ def verifier_node(state) -> dict:
     })
 
     if verdict == "pass":
-        events.append({"type": "status", "message": "Answer approved."})
+        events.append({
+            "type": "status",
+            "message": "Answer approved — generating suggested follow-ups...",
+        })
         return {
             "verification_report": report,
             "critic_verdict": "pass",

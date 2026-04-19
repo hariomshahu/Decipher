@@ -479,6 +479,32 @@ def planner_node(state: Any) -> dict:
             "type": "status",
             "message": "Preparing a clarification question.",
         })
+    else:
+        # Happy research path: surface what the planner decided so the user
+        # sees progress after the ~3 s Nova call instead of a dead screen.
+        plan_sq_count = len(plan.get("retrieval_plan") or [])
+        style = (plan.get("answer_style") or "").strip().lower()
+        style_label = {
+            "proposal": "comprehensive proposal",
+            "comprehensive": "comprehensive proposal",
+            "deep_dive": "deep dive",
+            "case_study": "deep dive",
+            "concise": "concise answer",
+        }.get(style, "research answer")
+        if plan_sq_count:
+            events.append({
+                "type": "status",
+                "message": (
+                    f"Planned {plan_sq_count} sub-question"
+                    f"{'s' if plan_sq_count != 1 else ''} — "
+                    f"targeting a {style_label}."
+                ),
+            })
+        else:
+            events.append({
+                "type": "status",
+                "message": f"Plan ready — targeting a {style_label}.",
+            })
 
     return {
         "intent_plan": plan,
