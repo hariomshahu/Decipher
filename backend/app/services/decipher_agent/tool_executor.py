@@ -10,25 +10,93 @@ from __future__ import annotations
 
 import json
 import sys
-import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from app.services.decipher_agent.state import DecipherAgentState, ToolCallRecord
+from app.services.decipher_agent.tool_runner import estimate_cost, run_tool
 from app.services.decipher_agent.tools import TOOL_REGISTRY
 from app.services.decipher_agent.tools.batch_deep_read import batch_deep_read
 from app.services.file_processing import build_document_proxy_url
 
 
+def _make_tool_record(
+    *,
+    call_id: str,
+    tool_name: str,
+    tool_input: dict,
+    tool_output: str,
+    summary: str,
+    duration_ms: int,
+) -> ToolCallRecord:
+    """Build a :class:`ToolCallRecord` and attach the token/cost estimate."""
+    token_in, token_out, cost_usd = estimate_cost(
+        tool_name, tool_input, tool_output,
+    )
+    return {
+        "id": call_id,
+        "tool_name": tool_name,
+        "tool_input": tool_input,
+        "tool_output": tool_output,
+        "summary": summary,
+        "duration_ms": duration_ms,
+        "token_in": token_in,
+        "token_out": token_out,
+        "cost_usd": cost_usd,
+    }
+
+
+# Executor fan-out cap. Matches tool_runner._POOL workers so a single
+# tool_executor_node tick (typically 1-3 LLM-proposed calls + up to 3
+# auto-spawned web_page_reads) never starves itself.
+_MAX_PARALLEL_TOOLS = 8
+
+
 def tool_executor_node(state: DecipherAgentState) -> dict:
-    """Execute tool calls from the latest agent message."""
+    """Execute tool calls from the latest agent message.
+
+    Before execution, any tool call whose `tool_name` appears in the
+    researcher's `tool_policy["blocked"]` list is dropped as a hard safety
+    net. The prompt also tells the LLM not to propose blocked tools
+    (see `_format_tool_policy_block` in prompts.py), but we enforce here
+    because policy-violating calls silently waste latency, cost, and can
+    pollute the source panel (e.g. a rogue `knowledge_base_search` on a
+    realtime query returning stale USAID docs).
+    """
     messages = state.get("messages", [])
     uploaded_files = state.get("uploaded_files", [])
     query = state.get("query", "")
+    turn_id = state.get("turn_id")
 
     last_msg = messages[-1] if messages else {}
     tool_calls = []
     if isinstance(last_msg, dict) and last_msg.get("role") == "agent_action":
         tool_calls = last_msg.get("tool_calls", [])
+
+    if not tool_calls:
+        return {}
+
+    tool_policy = state.get("tool_policy") or {}
+    blocked: set[str] = {
+        t for t in (tool_policy.get("blocked") or []) if isinstance(t, str)
+    }
+    if blocked:
+        before = len(tool_calls)
+        filtered: list[dict] = []
+        dropped_names: list[str] = []
+        for tc in tool_calls:
+            tname = tc.get("tool_name", "")
+            if tname in blocked:
+                dropped_names.append(tname)
+                continue
+            filtered.append(tc)
+        if dropped_names:
+            sys.stderr.write(
+                f"[tool_executor] dropped {before - len(filtered)} tool_call(s) "
+                f"violating tool_policy.blocked={sorted(blocked)}: {dropped_names}\n"
+            )
+            sys.stderr.flush()
+        tool_calls = filtered
 
     if not tool_calls:
         return {}
@@ -42,44 +110,103 @@ def tool_executor_node(state: DecipherAgentState) -> dict:
     accumulated_web: list[dict] = list(state.get("web_results", []))
     accumulated_deep: dict = dict(state.get("deep_read_texts", {}) or {})
     accumulated_webpage: dict = dict(state.get("web_page_texts", {}) or {})
+    accumulated_evidence: list[dict] = list(state.get("evidence", []) or [])
 
     kb_search_s3_keys: list[str] = []
     web_search_urls: list[tuple[str, str]] = []
 
+    # --- Phase 1: prep (serial; cheap) ----------------------------------
+    # Validate each proposed call, look up the tool function, and mutate
+    # `tool_input` in-place (e.g. injecting user_id on upload_analyzer).
+    # Keeping this serial + out of the worker threads means the hot
+    # thread-fanout path is a pure read of pre-validated inputs.
+    prepped: list[dict] = []
     for tc in tool_calls:
-        call_id = tc.get("id", "?")
         tool_name = tc.get("tool_name", "")
         tool_input = tc.get("tool_input", {})
-
         tool_fn = TOOL_REGISTRY.get(tool_name)
-        if not tool_fn:
-            output = json.dumps({"error": f"Unknown tool: {tool_name}"})
+        if tool_fn and tool_name == "upload_analyzer" and uploaded_files:
+            if "user_id" not in tool_input:
+                for uf in uploaded_files:
+                    uid = uf.get("user_id", "")
+                    if uid:
+                        tool_input["user_id"] = uid
+                        break
+        prepped.append({
+            "call_id": tc.get("id", "?"),
+            "tool_name": tool_name,
+            "tool_input": tool_input,
+            "tool_fn": tool_fn,
+        })
+
+    # --- Phase 2: execute (parallel) -----------------------------------
+    # Fan out independent tool calls across a thread pool. The LLM
+    # routinely proposes KB + web + upload_analyzer in a single tick;
+    # serializing them used to cost ~3x the wall-clock of the slowest
+    # branch. `run_tool` itself is thread-safe (it uses its own shared
+    # pool for timeout enforcement, and its cache is lock-guarded).
+    results: list[tuple] = [None] * len(prepped)
+
+    def _exec_one(idx: int) -> None:
+        p = prepped[idx]
+        if not p["tool_fn"]:
+            results[idx] = (
+                json.dumps({"error": f"Unknown tool: {p['tool_name']}"}),
+                0,
+                False,  # cache_hit
+            )
+            return
+        run_res = run_tool(
+            p["tool_name"], p["tool_fn"], p["tool_input"], turn_id,
+        )
+        results[idx] = (run_res.output, run_res.duration_ms, run_res.cache_hit)
+
+    if len(prepped) == 1:
+        _exec_one(0)
+    elif prepped:
+        max_workers = min(_MAX_PARALLEL_TOOLS, len(prepped))
+        with ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="tool-exec"
+        ) as ex:
+            futures = {ex.submit(_exec_one, i): i for i in range(len(prepped))}
+            for fut in as_completed(futures):
+                idx = futures[fut]
+                try:
+                    fut.result()
+                except Exception as e:
+                    sys.stderr.write(
+                        f"[tool_executor] worker crashed for "
+                        f"{prepped[idx]['tool_name']}: {e}\n"
+                    )
+                    sys.stderr.flush()
+                    results[idx] = (
+                        json.dumps({"error": str(e)}), 0, False,
+                    )
+
+    # --- Phase 3: reduce (serial; preserves tool-call order) -----------
+    # Accumulation into shared state, summary/event emission, and the
+    # kb_search_s3_keys / web_search_urls fan-out trigger lists all
+    # happen in the order the LLM proposed the calls. This keeps the
+    # SSE transcript deterministic and avoids locking the accumulators.
+    for p, res in zip(prepped, results):
+        call_id = p["call_id"]
+        tool_name = p["tool_name"]
+        tool_input = p["tool_input"]
+        output, duration_ms, cache_hit = res
+
+        if not p["tool_fn"]:
             summary = f"Error: unknown tool '{tool_name}'"
         else:
-            if tool_name == "upload_analyzer" and uploaded_files:
-                if "user_id" not in tool_input:
-                    for uf in uploaded_files:
-                        uid = uf.get("user_id", "")
-                        if uid:
-                            tool_input["user_id"] = uid
-                            break
-
-            start_ms = time.time()
-            try:
-                output = tool_fn(tool_input)
-            except Exception as e:
-                sys.stderr.write(f"Tool {tool_name} error: {e}\n")
-                output = json.dumps({"error": str(e)})
-            duration_ms = int((time.time() - start_ms) * 1000)
-
             summary = _summarize_output(tool_name, output)
-
+            if cache_hit:
+                summary = f"[cached] {summary}"
             try:
                 parsed_output = json.loads(output)
                 _accumulate_context(
                     tool_name, parsed_output,
                     accumulated_chunks, accumulated_sources, accumulated_web,
                     accumulated_deep, accumulated_webpage,
+                    accumulated_evidence,
                 )
                 if tool_name == "knowledge_base_search":
                     full_chunks = parsed_output.get("full_chunks") or parsed_output.get("results", [])
@@ -105,15 +232,14 @@ def tool_executor_node(state: DecipherAgentState) -> dict:
             "id": call_id,
         })
 
-        record: ToolCallRecord = {
-            "id": call_id,
-            "tool_name": tool_name,
-            "tool_input": tool_input,
-            "tool_output": output,
-            "summary": summary,
-            "duration_ms": duration_ms if 'duration_ms' in dir() else 0,
-        }
-        new_tool_log.append(record)
+        new_tool_log.append(_make_tool_record(
+            call_id=call_id,
+            tool_name=tool_name,
+            tool_input=tool_input,
+            tool_output=output,
+            summary=summary,
+            duration_ms=duration_ms,
+        ))
 
         events.append({
             "type": "tool_result",
@@ -128,6 +254,7 @@ def tool_executor_node(state: DecipherAgentState) -> dict:
             kb_search_s3_keys, query,
             new_messages, new_tool_log, events,
             accumulated_sources, accumulated_deep,
+            turn_id,
         )
 
     if web_search_urls:
@@ -135,6 +262,7 @@ def tool_executor_node(state: DecipherAgentState) -> dict:
             web_search_urls, query,
             new_messages, new_tool_log, events,
             accumulated_sources, accumulated_webpage,
+            turn_id,
         )
 
     result: dict = {
@@ -153,6 +281,8 @@ def tool_executor_node(state: DecipherAgentState) -> dict:
         result["deep_read_texts"] = accumulated_deep
     if accumulated_webpage:
         result["web_page_texts"] = accumulated_webpage
+    if accumulated_evidence:
+        result["evidence"] = accumulated_evidence
 
     return result
 
@@ -165,6 +295,7 @@ def _auto_deep_read(
     events: list[dict],
     sources: list[dict],
     deep_read_texts: dict,
+    turn_id: str | None = None,
 ) -> None:
     """Automatically batch deep-read top KB documents after a search."""
     call_id = f"auto-{uuid.uuid4().hex[:6]}"
@@ -181,13 +312,18 @@ def _auto_deep_read(
         "id": call_id,
     })
 
-    start_ms = time.time()
-    try:
-        output = batch_deep_read(top_keys, focus)
-    except Exception as e:
-        sys.stderr.write(f"[auto_deep_read] error: {e}\n")
-        output = json.dumps({"error": str(e)})
-    duration_ms = int((time.time() - start_ms) * 1000)
+    # batch_deep_read has positional args; wrap in a dict-in/dict-out
+    # adapter so it rides through tool_runner (per-turn cache + timeout
+    # + retry). Cache key includes the s3_keys list so a re-run with the
+    # same KB results is free.
+    run_res = run_tool(
+        "batch_document_analysis",
+        lambda ti: batch_deep_read(ti.get("s3_keys", []), ti.get("focus", "")),
+        {"s3_keys": list(top_keys), "focus": focus},
+        turn_id,
+    )
+    output = run_res.output
+    duration_ms = run_res.duration_ms
 
     summary = _summarize_batch_output(output)
 
@@ -199,14 +335,14 @@ def _auto_deep_read(
         "id": call_id,
     })
 
-    tool_log.append({
-        "id": call_id,
-        "tool_name": "batch_document_analysis",
-        "tool_input": {"documents": len(top_keys), "focus": focus},
-        "tool_output": output,
-        "summary": summary,
-        "duration_ms": duration_ms,
-    })
+    tool_log.append(_make_tool_record(
+        call_id=call_id,
+        tool_name="batch_document_analysis",
+        tool_input={"documents": len(top_keys), "focus": focus},
+        tool_output=output,
+        summary=summary,
+        duration_ms=duration_ms,
+    ))
 
     try:
         parsed = json.loads(output)
@@ -258,6 +394,7 @@ def _auto_web_page_read(
     events: list[dict],
     sources: list[dict],
     web_page_texts: dict,
+    turn_id: str | None = None,
 ) -> None:
     """Automatically read the top 2-3 authoritative web pages after a web_search."""
     from app.services.decipher_agent.tools.web_page_read import web_page_read
@@ -276,9 +413,19 @@ def _auto_web_page_read(
     if not targets:
         return
 
+    # Emit all tool_call events up-front in the order the URLs appear, so
+    # the UI shows a deterministic "fetching 3 pages" transcript before
+    # any of them resolves.
+    per_target: list[dict] = []
     for url, title in targets:
         call_id = f"auto-{uuid.uuid4().hex[:6]}"
-
+        per_target.append({
+            "call_id": call_id,
+            "url": url,
+            "title": title,
+            "output": None,
+            "duration_ms": 0,
+        })
         events.append({
             "type": "tool_call",
             "tool": "web_page_read",
@@ -286,13 +433,48 @@ def _auto_web_page_read(
             "id": call_id,
         })
 
-        start_ms = time.time()
-        try:
-            output = web_page_read({"url": url, "focus": focus})
-        except Exception as e:
-            sys.stderr.write(f"[auto_web_page_read] error for {url}: {e}\n")
-            output = json.dumps({"error": str(e), "url": url})
-        duration_ms = int((time.time() - start_ms) * 1000)
+    # Parallel fetch. Each page is a 5-40 s network + LLM call; running
+    # them serially (previous behavior) wasted ~2x the wall-clock of the
+    # slowest page. The runner handles per-URL timeout + one retry.
+    def _fetch(idx: int) -> None:
+        entry = per_target[idx]
+        rr = run_tool(
+            "web_page_read",
+            web_page_read,
+            {"url": entry["url"], "focus": focus},
+            turn_id,
+        )
+        entry["output"] = rr.output
+        entry["duration_ms"] = rr.duration_ms
+
+    if len(per_target) == 1:
+        _fetch(0)
+    else:
+        max_workers = min(_MAX_PARALLEL_TOOLS, len(per_target))
+        with ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="auto-wpr"
+        ) as ex:
+            futures = {ex.submit(_fetch, i): i for i in range(len(per_target))}
+            for fut in as_completed(futures):
+                idx = futures[fut]
+                try:
+                    fut.result()
+                except Exception as e:
+                    sys.stderr.write(
+                        f"[auto_web_page_read] worker crashed for "
+                        f"{per_target[idx]['url']}: {e}\n"
+                    )
+                    sys.stderr.flush()
+                    per_target[idx]["output"] = json.dumps({
+                        "error": str(e), "url": per_target[idx]["url"],
+                    })
+
+    for entry in per_target:
+        url = entry["url"]
+        title = entry["title"]
+        call_id = entry["call_id"]
+        output = entry["output"] or json.dumps({"error": "no output"})
+        duration_ms = entry["duration_ms"]
 
         summary = _summarize_output("web_page_read", output)
 
@@ -304,14 +486,14 @@ def _auto_web_page_read(
             "id": call_id,
         })
 
-        tool_log.append({
-            "id": call_id,
-            "tool_name": "web_page_read",
-            "tool_input": {"url": url, "focus": focus},
-            "tool_output": output,
-            "summary": summary,
-            "duration_ms": duration_ms,
-        })
+        tool_log.append(_make_tool_record(
+            call_id=call_id,
+            tool_name="web_page_read",
+            tool_input={"url": url, "focus": focus},
+            tool_output=output,
+            summary=summary,
+            duration_ms=duration_ms,
+        ))
 
         try:
             parsed = json.loads(output)
@@ -405,6 +587,13 @@ def _summarize_output(tool_name: str, output: str) -> str:
     return str(output)[:120]
 
 
+def _slugify(text: str, max_len: int = 60) -> str:
+    """Make a short, filesystem-ish slug for synthetic tool-output keys."""
+    import re as _re_slug
+    s = _re_slug.sub(r"[^a-zA-Z0-9]+", "-", (text or "").strip().lower()).strip("-")
+    return (s[:max_len] or "unspecified")
+
+
 def _accumulate_context(
     tool_name: str,
     parsed: dict,
@@ -413,8 +602,26 @@ def _accumulate_context(
     web_results: list[dict],
     deep_read_texts: dict,
     web_page_texts: dict,
+    evidence: list[dict] | None = None,
 ) -> None:
-    """Accumulate results into shared state for final answer assembly."""
+    """Accumulate results into shared state for final answer assembly.
+
+    Retrieval tools (`knowledge_base_search`, `web_search`,
+    `document_deep_read`, `web_page_read`, `upload_analyzer`) populate
+    the primary `chunks`, `sources`, `web_results`, `deep_read_texts`
+    and `web_page_texts` stores.
+
+    Specialist tools (`theory_of_change`, `intervention_finder`,
+    `evidence_extractor`) produce LLM-generated analyses that the writer
+    would otherwise only see as raw JSON blobs in the conversation
+    history. We fold them into structured state:
+      * `theory_of_change` + `intervention_finder` -> a synthetic source
+        with key `tool://<name>:<slug>` and their analysis text dropped
+        into `deep_read_texts` so the writer's map/reduce stages pick
+        them up as first-class evidence.
+      * `evidence_extractor` -> appended to the `evidence` list (a new
+        explicit state field populated here for the first time).
+    """
     if tool_name == "knowledge_base_search":
         full_chunks = parsed.get("full_chunks") or parsed.get("results", [])
         seen_chunk_ids = {
@@ -495,6 +702,63 @@ def _accumulate_context(
                     "is_upload": True,
                 })
             deep_read_texts[synthetic_key] = analysis
+
+    elif tool_name == "theory_of_change":
+        analysis = (parsed.get("theory_of_change") or "").strip()
+        if analysis and not parsed.get("error"):
+            sector = (parsed.get("sector") or "").strip()
+            context = (parsed.get("context") or "").strip()
+            slug = _slugify(sector or context or "general")
+            synthetic_key = f"tool://theory_of_change:{slug}"
+            title = (
+                f"Theory of Change: {sector}" if sector
+                else f"Theory of Change: {context[:60]}" if context
+                else "Theory of Change"
+            )
+            existing_keys = {s.get("s3_key") for s in sources}
+            if synthetic_key not in existing_keys:
+                sources.append({
+                    "id": str(len(sources) + 1),
+                    "title": title,
+                    "s3_key": synthetic_key,
+                    "is_tool_output": True,
+                })
+            deep_read_texts[synthetic_key] = analysis
+
+    elif tool_name == "intervention_finder":
+        analysis = (parsed.get("analysis") or "").strip()
+        if analysis and not parsed.get("error"):
+            area = (parsed.get("area") or "").strip()
+            slug = _slugify(area or "general")
+            synthetic_key = f"tool://intervention_finder:{slug}"
+            title = (
+                f"Intervention Evidence: {area}" if area
+                else "Intervention Evidence"
+            )
+            existing_keys = {s.get("s3_key") for s in sources}
+            if synthetic_key not in existing_keys:
+                sources.append({
+                    "id": str(len(sources) + 1),
+                    "title": title,
+                    "s3_key": synthetic_key,
+                    "is_tool_output": True,
+                })
+            deep_read_texts[synthetic_key] = analysis
+
+    elif tool_name == "evidence_extractor":
+        if evidence is None or parsed.get("error"):
+            return
+        items = parsed.get("evidence") or []
+        if not isinstance(items, list):
+            return
+        research_question = (parsed.get("research_question") or "").strip()
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            entry = dict(item)
+            if research_question and "research_question" not in entry:
+                entry["research_question"] = research_question
+            evidence.append(entry)
 
 
 _KB_SEARCH_PUBLIC_FIELDS = {"doc_title", "text_preview", "region", "country", "rank"}
