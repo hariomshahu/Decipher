@@ -253,6 +253,8 @@ def agent_node(state: DecipherAgentState) -> dict:
         history_text=history_summary,
         upload_summaries=upload_summaries,
         tool_results=tool_results if tool_results else None,
+        tool_policy=state.get("tool_policy") or None,
+        coverage_matrix=state.get("coverage_matrix") or None,
     )
 
     if (

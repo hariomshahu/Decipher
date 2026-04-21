@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import uuid
 
 from langgraph.graph import StateGraph, END
 
@@ -121,11 +122,14 @@ def prepare_node(state: DecipherAgentState) -> dict:
 
     events = [{"type": "status", "message": "Analyzing your question..."}]
 
+    turn_id = state.get("turn_id") or uuid.uuid4().hex
+
     return {
         "query": cleaned_query if cleaned_query != query else query,
         "history_summary": full_history_text,
         "uploaded_files": hydrated_files if hydrated_files else uploaded_files_raw,
         "exclude_citations": exclude_citations,
+        "turn_id": turn_id,
         "iteration": 0,
         "messages": [],
         "retrieved_chunks": [],

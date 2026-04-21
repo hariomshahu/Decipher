@@ -144,7 +144,7 @@ direct `final_answer`. Use this ONLY for:
   Once web_page_read has returned, DO NOT hand off to the synthesizer — return a DIRECT `final_answer` of 2-4 concise sentences with 1-3 inline `[N]` citations to the most authoritative sources. The map-reduce synthesizer is for research questions, not single-fact queries.
   NEVER produce a final_answer about current weather/prices/scores using only web_search snippets. The snippets are NOT live data. This rule takes priority over the "answer immediately" rule.
 - **SIMPLE / SINGLE-FACT QUERIES**: For short factual questions like "what is X", "how much is Y", "when is Z", "define W" — once you have tool results (1-2 web sources is enough), return a DIRECT `final_answer` of 2-4 concise sentences with 1-3 inline `[N]` citations. Do NOT hand off to the synthesizer. The synthesizer is ONLY for research-style questions that benefit from multi-section analysis.
-- FIRST TURN STRATEGY: For substantive questions, ALWAYS call BOTH knowledge_base_search AND web_search together in your first tool_calls turn. This gives the best of both worlds — USAID documents from the KB and current research/data from the web. Do not skip web_search just because the KB returned many results.
+- FIRST TURN STRATEGY: For substantive questions, your first-turn tool plan is driven by the router's intent classification (`requires_kb`, `query_type`, `upload_primary`) and by any `Active tool policy` block in the user prompt. When `requires_kb=True` and the query is in-domain for the USAID development KB, call BOTH `knowledge_base_search` AND `web_search`. When `requires_kb=False` (stocks, consumer tech, sports, finance, pop culture, etc.), call `web_search` ONLY — the KB is irrelevant and would return misleading sources. When the user attached a document, obey the upload-anchored directive in the user prompt. The user prompt always contains a MANDATORY first-turn directive; follow it verbatim.
 - SECOND TURN: The system automatically deep-reads the top 8 KB documents after every KB search AND auto-fetches the top 2-3 authoritative web pages after every web_search. You DO NOT need to manually call document_deep_read or web_page_read on search results in most cases. After the first turn's tool results come back, hand off to the synthesizer with `ready_to_synthesize: true` unless the user is asking for real-time data (see REAL-TIME DATA rule) or about a specific source by bracket number.
 - When the user has uploaded files, check if upload_analyzer is needed.
 - Maximum 5 tool-calling rounds. If you still don't have a good answer after 5 rounds, synthesize what you have.
@@ -444,13 +444,148 @@ def _extract_source_lookup(history_text: str, query: str) -> str:
     return ""
 
 
+def _format_tool_policy_block(tool_policy: dict | None) -> str:
+    """Render the researcher's `tool_policy` dict as a compact prompt block.
+
+    The policy is *advisory* to the LLM (and also enforced server-side via
+    blocked-tool filtering in the tool_executor). We surface it so the
+    model stops proposing tools that will just be dropped on execution.
+    """
+    if not tool_policy or not isinstance(tool_policy, dict):
+        return ""
+    preferred = [t for t in (tool_policy.get("preferred") or []) if isinstance(t, str)]
+    allowed = [t for t in (tool_policy.get("allowed") or []) if isinstance(t, str)]
+    blocked = [t for t in (tool_policy.get("blocked") or []) if isinstance(t, str)]
+    if not (preferred or allowed or blocked):
+        return ""
+    lines = [
+        "## Active Tool Policy (from the router)",
+        "This turn, your tool choices should respect the following policy. "
+        "`blocked` tools will be dropped by the executor if you try to call "
+        "them — do not propose them.",
+    ]
+    if preferred:
+        lines.append(f"- Preferred (call these first): {', '.join(preferred)}")
+    if allowed:
+        lines.append(f"- Allowed:                       {', '.join(allowed)}")
+    if blocked:
+        lines.append(f"- Blocked (do NOT call):         {', '.join(blocked)}")
+    return "\n".join(lines)
+
+
+def _format_coverage_block(coverage_matrix: dict | None) -> str:
+    """Render `coverage_matrix` so the LLM can see evidence gaps.
+
+    Only emits a block when the matrix has sub-question rows AND at least
+    one required sub-question is still uncovered. For the sufficient case
+    we stay quiet — the writer can proceed without extra retrieval.
+    """
+    if not coverage_matrix or not isinstance(coverage_matrix, dict):
+        return ""
+    rows = coverage_matrix.get("rows") or []
+    if not rows:
+        return ""
+    gaps = [r for r in rows if r.get("required", True) and not r.get("sufficient")]
+    if not gaps:
+        return ""
+
+    lines = [
+        "## Evidence Coverage Status",
+        "The retrieval plan has sub-questions that still lack evidence. If "
+        "you decide to call tools this turn, prioritize closing these gaps "
+        "rather than repeating searches you've already done:",
+    ]
+    for r in gaps[:6]:
+        sq = (r.get("sub_question") or "").strip()
+        hits = (
+            f"kb={r.get('kb_hits', 0)}, web={r.get('web_hits', 0)}, "
+            f"deep={r.get('deep_hits', 0)}, mapped={r.get('mapped', 0)}"
+        )
+        planned = r.get("tools_planned") or []
+        plan_str = ""
+        if planned:
+            plan_str = f"  [planner hint: {', '.join(str(p) for p in planned)}]"
+        lines.append(f"- GAP — {sq}  ({hits}){plan_str}")
+    return "\n".join(lines)
+
+
+# Default token cap for the *tool result* block embedded into each
+# agent-iteration prompt. Overridable per-call via the ``max_tokens``
+# kwarg and globally via ``DECIPHER_MAX_TOOL_RESULT_TOKENS``. The goal
+# is a predictable prompt size as the tool log grows; older outputs
+# rarely change the next action and are superseded by fresher evidence.
+_DEFAULT_MAX_TOOL_RESULT_TOKENS: int = 12000
+
+
+def _trim_tool_results_for_budget(
+    tool_results: list[dict],
+    *,
+    max_tokens: int | None = None,
+) -> tuple[list[dict], int]:
+    """Trim oldest-first so the kept suffix fits under ``max_tokens``.
+
+    Returns ``(kept_in_original_order, dropped_count)``. We always keep
+    the most recent tool result (even if it alone exceeds the budget)
+    so the LLM never sees an empty "Tool Results" section after a call.
+    The budget is measured over serialized ``tool_output`` size using
+    ``estimate_tokens`` from ``app.services.llm``.
+    """
+    if not tool_results:
+        return [], 0
+
+    import os as _os
+
+    try:
+        cap = int(
+            max_tokens
+            if max_tokens is not None
+            else _os.environ.get(
+                "DECIPHER_MAX_TOOL_RESULT_TOKENS",
+                str(_DEFAULT_MAX_TOOL_RESULT_TOKENS),
+            )
+        )
+    except (TypeError, ValueError):
+        cap = _DEFAULT_MAX_TOOL_RESULT_TOKENS
+
+    from app.services.llm import estimate_tokens
+
+    sizes = [estimate_tokens(str(tr.get("tool_output", ""))) for tr in tool_results]
+    total = sum(sizes)
+    if total <= cap:
+        return list(tool_results), 0
+
+    kept_rev: list[dict] = []
+    running = 0
+    for tr, sz in zip(reversed(tool_results), reversed(sizes)):
+        if not kept_rev:
+            kept_rev.append(tr)
+            running = sz
+            continue
+        if running + sz > cap:
+            break
+        kept_rev.append(tr)
+        running += sz
+
+    kept = list(reversed(kept_rev))
+    return kept, len(tool_results) - len(kept)
+
+
 def build_agent_prompt(
     query: str,
     history_text: str,
     upload_summaries: str,
     tool_results: list[dict] | None = None,
+    tool_policy: dict | None = None,
+    coverage_matrix: dict | None = None,
 ) -> str:
-    """Build the user-turn prompt sent to the agent LLM."""
+    """Build the user-turn prompt sent to the agent LLM.
+
+    Optional `tool_policy` and `coverage_matrix` come from the Researcher
+    (Phase 4/4b). When supplied, they are rendered as explicit guidance
+    blocks so the ReAct loop stops proposing tools that will be blocked
+    server-side and so it prioritizes closing coverage gaps over
+    redundant retrieval.
+    """
     parts = []
 
     if history_text:
@@ -463,9 +598,23 @@ def build_agent_prompt(
     if upload_summaries:
         parts.append(f"## Uploaded Files\n{upload_summaries}")
 
+    policy_block = _format_tool_policy_block(tool_policy)
+    if policy_block:
+        parts.append(policy_block)
+
+    coverage_block = _format_coverage_block(coverage_matrix)
+    if coverage_block:
+        parts.append(coverage_block)
+
     if tool_results:
+        trimmed, dropped = _trim_tool_results_for_budget(tool_results)
         parts.append("## Tool Results from Previous Steps")
-        for tr in tool_results:
+        if dropped:
+            parts.append(
+                f"_(Note: {dropped} earlier tool result(s) omitted to stay "
+                f"under the context budget; most recent results kept.)_"
+            )
+        for tr in trimmed:
             parts.append(
                 f"### {tr['tool_name']} (call #{tr.get('id', '?')})\n"
                 f"Input: {tr.get('tool_input', {})}\n"

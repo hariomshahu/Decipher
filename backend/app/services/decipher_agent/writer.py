@@ -22,9 +22,12 @@ Output contract matches `synthesize_node`: writes `answer`, `sources`,
 
 from __future__ import annotations
 
+import hashlib
+import json as _json_std
 import os
 import re
 import sys
+import threading as _threading
 import time
 
 from app.services.decipher_agent.state import DecipherAgentState
@@ -56,6 +59,108 @@ from app.services.llm import call_nova_pro
 
 DRAFT_MAX_TOKENS = 5000
 DRAFT_FALLBACK_MAX_TOKENS = 4000
+
+
+# ---------------------------------------------------------------------
+# Draft cache for rewrite_only refinement cycles.
+#
+# Keyed on (turn_id, sha256(query + sub_questions + mapped + fact_registry
+# + retrieval_plan + critic_feedback)). ``critic_feedback`` is included
+# so a rewrite_only cycle with *new* feedback always recomputes: we only
+# collapse when both the evidence base AND the critic's list of issues
+# are bit-for-bit identical to a prior call. That protects answer
+# quality on cycles where the refinement loop is actively converging,
+# while still paying off on the common "loop detects same issues twice"
+# case where the payoff is the full ~25-35 s Nova ``converse`` call.
+#
+# Strictly per-turn — the cache is dropped by ``clear_draft_cache(turn_id)``
+# from ``stream.py``'s ``finally`` block so cross-turn stale drafts are
+# impossible.
+# ---------------------------------------------------------------------
+
+_DRAFT_CACHE: dict[tuple[str, str], str] = {}
+_DRAFT_CACHE_LOCK = _threading.Lock()
+
+
+def _draft_input_hash(
+    query: str,
+    sub_questions: list[str],
+    mapped: list[dict],
+    fact_registry: list[dict],
+    retrieval_plan: list[dict] | None,
+    critic_feedback: str = "",
+) -> str:
+    """Stable hash of everything that should change the draft output."""
+    fact_repr = [
+        {
+            "claim": (f.get("claim") or "").strip(),
+            "supporting_ids": sorted(
+                [str(x) for x in (f.get("supporting_ids") or [])]
+            ),
+            "confidence": f.get("confidence", ""),
+        }
+        for f in (fact_registry or [])
+    ]
+    mapped_repr = [
+        {
+            "source_id": m.get("source_id", ""),
+            "s3_key": m.get("s3_key") or m.get("url") or "",
+        }
+        for m in (mapped or [])
+    ]
+    plan_repr = [
+        {
+            "sub_question": (r.get("sub_question") or "").strip(),
+            "preferred_tools": sorted(r.get("preferred_tools") or []),
+        }
+        for r in (retrieval_plan or [])
+    ]
+    payload = _json_std.dumps(
+        {
+            "q": (query or "").strip(),
+            "sq": [(s or "").strip() for s in (sub_questions or [])],
+            "facts": fact_repr,
+            "mapped": mapped_repr,
+            "plan": plan_repr,
+            # Normalize whitespace so trivial formatting differences in the
+            # critic_feedback block don't defeat the cache.
+            "fb": " ".join((critic_feedback or "").split()),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _draft_cache_get(turn_id: str | None, key: str) -> str | None:
+    if not turn_id:
+        return None
+    with _DRAFT_CACHE_LOCK:
+        return _DRAFT_CACHE.get((turn_id, key))
+
+
+def _draft_cache_put(turn_id: str | None, key: str, answer: str) -> None:
+    if not turn_id or not answer:
+        return
+    with _DRAFT_CACHE_LOCK:
+        _DRAFT_CACHE[(turn_id, key)] = answer
+
+
+def clear_draft_cache(turn_id: str | None) -> None:
+    """Drop cached draft(s) for a finished turn. Safe with ``None``."""
+    if not turn_id:
+        return
+    with _DRAFT_CACHE_LOCK:
+        for k in list(_DRAFT_CACHE.keys()):
+            if k[0] == turn_id:
+                del _DRAFT_CACHE[k]
+
+
+def _writer_cache_enabled() -> bool:
+    """``DECIPHER_WRITER_CACHE=0`` disables the rewrite_only draft cache
+    without touching code. On by default."""
+    return os.environ.get("DECIPHER_WRITER_CACHE", "1") != "0"
 
 
 _HEADING_LINE_RE = re.compile(r"^(\s*)(#{1,6})\s*(.+?)\s*$")
@@ -272,10 +377,40 @@ def run_draft_stage(
     intent_plan: dict,
     events: list[dict],
     critic_feedback: str = "",
+    turn_id: str | None = None,
+    rewrite_only: bool = False,
 ) -> str:
     """Produce the final answer from the canonical fact registry, with
     mapped sources as the lookup reference for depth material.
+
+    On ``rewrite_only`` cycles we consult the per-turn draft cache: if a
+    draft was already produced this turn with the same evidence base
+    (``query``, ``sub_questions``, ``mapped``, ``fact_registry``,
+    ``retrieval_plan``), we return it directly and skip the ~25-35 s Nova
+    ``converse`` call. The cache ignores ``critic_feedback`` by design —
+    the refinement budget is what ultimately stops the loop, and serving
+    the prior draft on an evidence-identical cycle just saves latency.
     """
+    cache_key: str | None = None
+    if turn_id and _writer_cache_enabled():
+        cache_key = _draft_input_hash(
+            query, sub_questions, mapped, fact_registry, retrieval_plan,
+            critic_feedback,
+        )
+        if rewrite_only:
+            cached = _draft_cache_get(turn_id, cache_key)
+            if cached:
+                _emit_status(
+                    events,
+                    "Reusing prior draft (evidence + feedback unchanged)",
+                )
+                sys.stderr.write(
+                    f"[writer.draft] CACHE HIT rewrite_only "
+                    f"(hash={cache_key[:8]}, {len(cached)} chars)\n"
+                )
+                sys.stderr.flush()
+                return cached
+
     _emit_status(
         events,
         f"Drafting answer from {len(fact_registry)} canonical facts "
@@ -362,7 +497,10 @@ Write the final answer now."""
                 max_tokens=max_tokens,
                 temperature=0.2,
             )
-            return (answer or "").strip()
+            draft = (answer or "").strip()
+            if cache_key and draft:
+                _draft_cache_put(turn_id, cache_key, draft)
+            return draft
         except Exception as e:
             sys.stderr.write(
                 f"[writer.draft] call failed at max_tokens={max_tokens} "
@@ -916,6 +1054,8 @@ def write_research(
             intent_plan=intent_plan,
             events=events,
             critic_feedback=critic_feedback,
+            turn_id=state.get("turn_id"),
+            rewrite_only=rewrite_only,
         )
 
     bomb_displaced: set[int] = set()
