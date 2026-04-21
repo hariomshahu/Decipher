@@ -20,6 +20,16 @@ class ToolCallRecord(TypedDict, total=False):
     tool_output: str
     summary: str
     duration_ms: int
+    # Best-effort token / cost accounting populated by the tool executor.
+    # For tools that invoke Nova internally (document_deep_read,
+    # web_page_read, upload_analyzer, theory_of_change, intervention_finder,
+    # evidence_extractor, batch_document_analysis) this is an estimate
+    # derived from output text size + a constant input multiplier; for
+    # pure-retrieval tools (knowledge_base_search, web_search) cost_usd
+    # is 0 and the token_* fields are sized for the prompt-trimmer.
+    token_in: int
+    token_out: int
+    cost_usd: float
 
 
 class DecipherAgentState(TypedDict, total=False):
@@ -29,6 +39,10 @@ class DecipherAgentState(TypedDict, total=False):
     uploaded_files: list[dict]
     history_summary: str
     exclude_citations: bool
+    # Unique id for this turn. Stamped once in `prepare_node`. Used by
+    # `tool_runner` to key the per-turn cache so cross-iteration tool-call
+    # dedup is strict (never bleeds across concurrent turns/users).
+    turn_id: Annotated[str, replace_value]
 
     # --- Agent loop ---
     messages: Annotated[list[dict], operator.add]
