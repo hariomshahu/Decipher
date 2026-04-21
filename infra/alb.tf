@@ -82,6 +82,17 @@ resource "aws_lb" "app" {
   security_groups    = [aws_security_group.alb.id]
   subnets            = data.aws_subnets.default.ids
 
+  # SSE streams from /api/chat/stream can sit on a single Nova call for
+  # 25-35 s at a time (writer draft / rewrite cycles). The AWS default
+  # idle_timeout of 60 s was closing those connections mid-stream and
+  # the browser surfaced them as raw "network error" bubbles. 300 s
+  # matches the container's nginx proxy_read_timeout + uvicorn
+  # --timeout-keep-alive. The stream also emits a 10 s SSE heartbeat
+  # from run_decipher_agent, so in steady state we're never actually
+  # idle this long — this cap is a safety net for pathological cases
+  # (e.g. simultaneous writer + verifier stalls).
+  idle_timeout = 300
+
   tags = {
     Name = "${var.app_name}-${var.environment}-alb"
   }
