@@ -39,10 +39,17 @@ from app.services.decipher_agent.state import DecipherAgentState
 from app.services.decipher_agent.agent_node import (
     agent_node,
     route_agent_output,
+    MAX_ITERATIONS as _AGENT_MAX_ITERATIONS,
 )
 
 
-MAX_ITERATIONS = 8
+# Keep the researcher's iteration budget aligned with the agent's forced-
+# handoff limit. The nudge-back-to-tools override checks
+# `iteration >= MAX_ITERATIONS - 1`, so at most ONE nudge can fire before
+# the agent's own forced handoff. Previously this was hardcoded to 8 while
+# the agent was 5 — meaning the nudge could fire at an iteration that the
+# agent had already force-handed-off at, wasting a graph turn.
+MAX_ITERATIONS = _AGENT_MAX_ITERATIONS
 
 
 def _norm(text: str) -> str:
@@ -269,29 +276,29 @@ def tool_policy_for_intent(intent_plan: dict, query_type: str) -> dict:
         if depth == "detailed" or in_domain:
             return {
                 "preferred": ["upload_analyzer",
-                              "search_knowledge_base", "web_search"],
+                              "knowledge_base_search", "web_search"],
                 "allowed":   ["upload_analyzer",
-                              "search_knowledge_base", "read_deep_document",
+                              "knowledge_base_search", "document_deep_read",
                               "web_search", "web_page_read"],
                 "blocked":   [],
             }
         return {
             "preferred": ["upload_analyzer"],
             "allowed":   ["upload_analyzer", "web_search", "web_page_read"],
-            "blocked":   ["search_knowledge_base"],
+            "blocked":   ["knowledge_base_search"],
         }
 
     if effective_intent == "realtime" or qt == "realtime":
         return {
             "preferred": ["web_search", "web_page_read"],
             "allowed":   ["web_search", "web_page_read"],
-            "blocked":   ["search_knowledge_base", "read_deep_document"],
+            "blocked":   ["knowledge_base_search", "document_deep_read"],
         }
 
     if effective_intent == "simple_fact" or qt == "simple_fact":
         return {
             "preferred": ["web_search", "web_page_read"],
-            "allowed":   ["web_search", "web_page_read", "search_knowledge_base"],
+            "allowed":   ["web_search", "web_page_read", "knowledge_base_search"],
             "blocked":   [],
         }
 
@@ -301,15 +308,15 @@ def tool_policy_for_intent(intent_plan: dict, query_type: str) -> dict:
 
     if requires_kb:
         return {
-            "preferred": ["search_knowledge_base", "read_deep_document", "web_search"],
-            "allowed":   ["search_knowledge_base", "read_deep_document",
+            "preferred": ["knowledge_base_search", "document_deep_read", "web_search"],
+            "allowed":   ["knowledge_base_search", "document_deep_read",
                           "web_search", "web_page_read"],
             "blocked":   [],
         }
 
     return {
         "preferred": ["web_search", "web_page_read"],
-        "allowed":   ["web_search", "web_page_read", "search_knowledge_base"],
+        "allowed":   ["web_search", "web_page_read", "knowledge_base_search"],
         "blocked":   [],
     }
 
