@@ -56,7 +56,12 @@ import re
 import sys
 import time
 
-from app.services.llm import call_nova_pro, parse_json_response
+from app.services.llm import (
+    call_nova_pro,
+    call_nova_pro_structured,
+    parse_json_response,
+    structured_outputs_enabled,
+)
 from app.services.decipher_agent.critic import (
     _passed_verdict,
     _normalize_issues,
@@ -71,6 +76,86 @@ from app.services.decipher_agent.critic import (
     run_factcheck_critic,
     run_concise_critic,
 )
+
+
+_INTENT_FIT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["pass", "needs_refinement"]},
+        "score": {"type": "integer", "minimum": 0, "maximum": 10},
+        "reason": {"type": "string"},
+        "issues": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string"},
+                    "description": {"type": "string"},
+                    "suggested_action": {"type": "string"},
+                },
+                "required": ["type", "description"],
+            },
+        },
+    },
+    "required": ["verdict", "issues"],
+}
+
+
+_NOVELTY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["pass", "needs_refinement"]},
+        "score": {"type": "integer", "minimum": 0, "maximum": 10},
+        "reason": {"type": "string"},
+        "issues": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string"},
+                    "description": {"type": "string"},
+                    "suggested_action": {"type": "string"},
+                },
+                "required": ["type", "description"],
+            },
+        },
+    },
+    "required": ["verdict", "issues"],
+}
+
+
+def _call_verifier_structured(
+    prompt: str,
+    schema: dict,
+    system_prompt: str,
+    max_tokens: int,
+    temperature: float = 0.1,
+) -> dict:
+    """Verifier-side wrapper that mirrors ``critic._call_critic``.
+    Picks the structured tool-calling path when the env flag is on.
+    """
+    if structured_outputs_enabled():
+        try:
+            return call_nova_pro_structured(
+                prompt,
+                json_schema=schema,
+                system_prompt=system_prompt,
+                max_tokens=max_tokens,
+                temperature=temperature,
+            )
+        except Exception as e:
+            sys.stderr.write(
+                f"[verifier] structured path failed; falling back: {e}\n"
+            )
+            sys.stderr.flush()
+    raw = call_nova_pro(
+        prompt,
+        system_prompt=system_prompt,
+        max_tokens=max_tokens,
+        temperature=temperature,
+    )
+    parsed = parse_json_response(raw)
+    return parsed if isinstance(parsed, dict) else {}
 
 
 MAX_REFINEMENT_CYCLES = 2
@@ -365,15 +450,14 @@ def run_intent_fit_check(
     )
 
     try:
-        raw = call_nova_pro(
+        parsed = _call_verifier_structured(
             prompt,
+            schema=_INTENT_FIT_SCHEMA,
             system_prompt=(
                 "You are a strict intent/scope reviewer. Return valid JSON only."
             ),
             max_tokens=450,
-            temperature=0.1,
         )
-        parsed = parse_json_response(raw)
         if not isinstance(parsed, dict):
             return _passed_verdict("non-dict response")
         verdict_raw = str(parsed.get("verdict", "pass")).strip().lower()
@@ -438,16 +522,15 @@ def run_novelty_check(
                 answer=answer[:4000],
             )
             try:
-                raw = call_nova_pro(
+                parsed = _call_verifier_structured(
                     prompt,
+                    schema=_NOVELTY_SCHEMA,
                     system_prompt=(
                         "You check whether a new answer mostly restates a prior "
                         "answer. Return valid JSON only."
                     ),
                     max_tokens=350,
-                    temperature=0.1,
                 )
-                parsed = parse_json_response(raw)
                 if not isinstance(parsed, dict):
                     parsed = {}
                 verdict_raw = str(parsed.get("verdict", "pass")).strip().lower()
