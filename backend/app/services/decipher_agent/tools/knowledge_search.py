@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import json
 
-from app.services.retrieval import extract_filters, hybrid_search
+from app.services.decipher_agent.retrieval_utils import (
+    cached_hybrid_search,
+    rerank_chunks_for_query,
+)
+from app.services.retrieval import extract_filters
 
 
 def _stable_chunk_id(chunk: dict) -> str:
@@ -104,9 +108,9 @@ def knowledge_base_search(tool_input: dict) -> str:
 
     filtered_results = []
     if filters:
-        filtered_results = hybrid_search(query, filters=filters, top_k=80)
+        filtered_results = cached_hybrid_search(query, filters=filters, top_k=80)
 
-    unfiltered_results = hybrid_search(query, filters=None, top_k=80)
+    unfiltered_results = cached_hybrid_search(query, filters=None, top_k=80)
 
     filtered_deduped = _dedup_results(filtered_results)
     unfiltered_deduped = _dedup_results(unfiltered_results)
@@ -125,6 +129,15 @@ def knowledge_base_search(tool_input: dict) -> str:
         if cid not in seen_ids:
             seen_ids.add(cid)
             merged.append(chunk)
+
+    # Cross-encoder/LLM rerank pass. Off by default; flip on via
+    # DECIPHER_KB_RERANK=1. The reranker re-orders the merged list so
+    # the top 15 we surface to the LLM is the highest-precision subset
+    # of the 80+80 raw retrievals — but it tends to concentrate the
+    # top-K on multiple chunks of the same high-scoring document,
+    # which reduces source-panel breadth, so we ship it opt-in. Falls
+    # through gracefully on any error.
+    merged = rerank_chunks_for_query(query, merged, top_k=max(30, 15))
 
     formatted = _format_chunks(merged, max_results=15)
     full_chunks = _format_full_chunks(merged)

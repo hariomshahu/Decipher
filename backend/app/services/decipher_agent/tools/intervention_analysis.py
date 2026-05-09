@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 
-from app.services.retrieval import hybrid_search
+from app.services.decipher_agent.retrieval_utils import cached_hybrid_search
 from app.services.llm import call_nova_pro
 
 
@@ -28,7 +28,11 @@ def intervention_finder(tool_input: dict) -> str:
 
     all_chunks: list[dict] = []
     for q in search_queries:
-        results = hybrid_search(q, top_k=30)
+        # cached_hybrid_search shares results with knowledge_base_search
+        # for identical (query, filters) pairs within the same conversation
+        # window, so the three-pass strategy here doesn't redo work the
+        # agent already paid for.
+        results = cached_hybrid_search(q, top_k=30)
         all_chunks.extend(results)
 
     seen: set[str] = set()

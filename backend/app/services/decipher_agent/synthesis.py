@@ -22,6 +22,9 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from app.services.decipher_agent.citation_validator import (
+    validate_grounded_citations,
+)
 from app.services.decipher_agent.state import DecipherAgentState
 from app.services.llm import call_nova_pro, parse_json_response
 
@@ -1100,6 +1103,93 @@ def _cited_ids_in(answer: str) -> set[int]:
     return {int(m) for m in _CITATION_RE.findall(answer)}
 
 
+_BULLET_LINE_LITERAL_RE = re.compile(r"^\s*[-*]\s+(.+)$")
+
+
+def _extract_bullets(answer: str) -> set[str]:
+    """Return the set of bullet bodies (text after `- `) in the answer.
+
+    Used to diff before/after enrichment so we can validate ONLY the
+    bullets enrich added. Bullets are normalized (whitespace collapsed)
+    so trivial reformatting doesn't register as "new". Identical
+    bullets in different sections collapse — that's fine because the
+    enrichment guard only needs to reason about whether a bullet's
+    body text is new vs. preexisting.
+    """
+    bullets: set[str] = set()
+    for line in answer.split("\n"):
+        m = _BULLET_LINE_LITERAL_RE.match(line)
+        if not m:
+            continue
+        body = re.sub(r"\s+", " ", m.group(1).strip())
+        if body:
+            bullets.add(body)
+    return bullets
+
+
+def _validate_enriched_bullets(
+    original: str,
+    patched: str,
+    valid_mapped_ids: set[int],
+) -> tuple[str, int]:
+    """Drop any bullet that enrich INSERTED whose citations contain an
+    ID not in ``valid_mapped_ids``. Existing bullets are never touched.
+
+    Returns ``(new_patched, dropped_count)``. The drop is conservative:
+    if at least one citation on the new bullet IS a valid mapped ID,
+    we keep the bullet but strip the bad ones; if all citations are
+    invalid, we drop the entire bullet line (it would be an
+    orphan-prose bullet otherwise).
+    """
+    if not patched or original == patched:
+        return patched, 0
+
+    original_bullets = _extract_bullets(original)
+    dropped = 0
+
+    out_lines: list[str] = []
+    for line in patched.split("\n"):
+        m = _BULLET_LINE_LITERAL_RE.match(line)
+        if not m:
+            out_lines.append(line)
+            continue
+        body = re.sub(r"\s+", " ", m.group(1).strip())
+        if body in original_bullets:
+            out_lines.append(line)
+            continue
+
+        cits = [int(x) for x in _CITATION_RE.findall(body)]
+        if not cits:
+            out_lines.append(line)
+            continue
+        bad = {c for c in cits if c not in valid_mapped_ids}
+        if not bad:
+            out_lines.append(line)
+            continue
+        good = [c for c in cits if c in valid_mapped_ids]
+        if not good:
+            dropped += 1
+            sys.stderr.write(
+                f"[synth.enrich] dropped enrich-inserted bullet with "
+                f"all-invalid citations {sorted(bad)}: "
+                f"{body[:120]!r}\n"
+            )
+            sys.stderr.flush()
+            continue
+        new_body = line
+        for c in bad:
+            new_body = new_body.replace(f"[{c}]", "")
+        new_body = re.sub(r"\s+([.,;:])", r"\1", new_body)
+        new_body = re.sub(r"[ \t]{2,}", " ", new_body)
+        out_lines.append(new_body)
+
+    if dropped:
+        cleaned = "\n".join(out_lines)
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+        return cleaned, dropped
+    return "\n".join(out_lines), dropped
+
+
 def run_enrich_stage(
     answer: str,
     mapped: list[dict],
@@ -1107,7 +1197,14 @@ def run_enrich_stage(
 ) -> str:
     """If any mapped sources are uncited, ask Nova to add evidence bullets that
     cite them. Unlike the previous pass, this is allowed to ADD short bullets
-    to existing sections (it cannot remove text or change existing citations)."""
+    to existing sections (it cannot remove text or change existing citations).
+
+    Hardening: any bullet enrich INSERTS whose ``[N]`` token references a
+    source NOT in ``mapped`` is dropped or has the bad citations stripped
+    before we return the patched answer. This is the enrich-stage
+    counterpart to ``citation_validator.validate_grounded_citations`` —
+    we keep the constraint on the enrich loop itself so the next-cycle
+    verifier never sees orphan citations introduced by enrichment."""
     if not answer:
         return answer
 
@@ -1167,6 +1264,13 @@ Current answer:
 
 Return ONLY the patched answer (Markdown). No preamble, no explanation."""
 
+    valid_mapped_ids: set[int] = set()
+    for m in mapped:
+        try:
+            valid_mapped_ids.add(int(m.get("source_id")))
+        except (TypeError, ValueError):
+            continue
+
     try:
         patched = call_nova_pro(
             prompt,
@@ -1180,10 +1284,18 @@ Return ONLY the patched answer (Markdown). No preamble, no explanation."""
         patched = patched.strip()
         if not patched or len(patched) < len(answer) * 0.8:
             return answer
+        patched, _dropped = _validate_enriched_bullets(
+            answer, patched, valid_mapped_ids,
+        )
         new_cited = _cited_ids_in(patched)
-        if new_cited >= cited and len(new_cited) > len(cited):
+        # Recompute against valid IDs only — orphan citations on
+        # patched bullets are dropped by validate_grounded_citations
+        # later; for the enrich-progress check we count valid IDs only.
+        new_cited_valid = {c for c in new_cited if c in valid_mapped_ids}
+        cited_valid = {c for c in cited if c in valid_mapped_ids}
+        if new_cited_valid >= cited_valid and len(new_cited_valid) > len(cited_valid):
             return patched
-        if new_cited >= cited:
+        if new_cited_valid >= cited_valid:
             return patched
         return answer
     except Exception as e:
@@ -1201,8 +1313,23 @@ def assemble_final_sources(mapped: list[dict], answer: str) -> list[dict]:
     but that caused off-topic sources dropped by the reducer to still appear
     as orphan badges in the UI panel. Showing only cited sources keeps the
     panel aligned with the inline `[N]` tokens and eliminates noise.
+
+    Also acts as a last-line safety net for the citation validator: any
+    `[N]` token in the answer whose N is NOT a mapped source_id is
+    silently ignored here (it cannot produce a panel entry because there
+    is no mapped row to source it from). The grounded validator should
+    have stripped these earlier; this keeps the panel clean even if the
+    validator missed something.
     """
     cited = _cited_ids_in(answer)
+    valid_mapped_ids = set()
+    for m in mapped:
+        try:
+            valid_mapped_ids.add(int(m.get("source_id")))
+        except (TypeError, ValueError):
+            continue
+    cited = {c for c in cited if c in valid_mapped_ids}
+
     sources: list[dict] = []
     for m in mapped:
         if m["source_id"] not in cited:
@@ -1515,6 +1642,15 @@ def synthesize_node(state: DecipherAgentState) -> dict:
         answer, _ = _trim_citation_bombs(answer, max_per_clump=2)
         cited_after = _cited_ids_in(answer)
         enriched_added = max(0, len(cited_after) - len(cited_before))
+        # Grounded citation validator: drop any [N] not in mapped_sources.
+        # No fact_registry on the legacy synthesize_node path so we only
+        # enforce the orphan-citation rule here.
+        answer, citation_stats = validate_grounded_citations(answer, mapped)
+        if citation_stats["orphan_dropped"]:
+            _emit_status(
+                events,
+                f"Pruned {citation_stats['orphan_dropped']} ungrounded citation(s)",
+            )
         answer_before_strip = answer
         answer = _strip_empty_sections(answer)
         if answer != answer_before_strip:
