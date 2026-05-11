@@ -40,13 +40,101 @@ import re
 import sys
 import time
 
-from app.services.llm import call_nova_pro, parse_json_response
+from app.services.llm import (
+    call_nova_pro,
+    call_nova_pro_structured,
+    parse_json_response,
+    structured_outputs_enabled,
+)
 from app.services.decipher_agent.prompts import (
     COVERAGE_CRITIC_PROMPT,
     FACTCHECK_CRITIC_PROMPT,
     CONCISE_CRITIC_PROMPT,
     DEPTH_CRITIC_PROMPT,
 )
+
+
+# JSON-schema fragments for the critic outputs. We share one base shape
+# with two issue-list variants (research-style with locator fields,
+# concise-style without) so the schemas stay aligned with `_normalize_issues`
+# and the surgical rewriter contract. Every field is permissive — Nova
+# emits these via toolUse, and the per-call cleanup in `_normalize_issues`
+# is still the source of truth for shape validation.
+_RESEARCH_ISSUE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "type": {"type": "string"},
+        "description": {"type": "string"},
+        "suggested_action": {"type": "string"},
+        "bullet_index": {"type": "integer"},
+        "section": {"type": "string"},
+        "full_text": {"type": "string"},
+        "citations": {
+            "type": "array",
+            "items": {"type": "integer"},
+        },
+    },
+    "required": ["type", "description", "suggested_action"],
+}
+
+
+_COVERAGE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["pass", "needs_refinement"]},
+        "issues": {"type": "array", "items": _RESEARCH_ISSUE_SCHEMA},
+        "coverage_score": {"type": "integer", "minimum": 0, "maximum": 10},
+        "reason": {"type": "string"},
+    },
+    "required": ["verdict", "issues"],
+}
+
+
+_ACCURACY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["pass", "needs_refinement"]},
+        "issues": {"type": "array", "items": _RESEARCH_ISSUE_SCHEMA},
+        "accuracy_score": {"type": "integer", "minimum": 0, "maximum": 10},
+        "reason": {"type": "string"},
+    },
+    "required": ["verdict", "issues"],
+}
+
+
+def _call_critic(
+    prompt: str,
+    system_prompt: str,
+    schema: dict,
+    max_tokens: int,
+    temperature: float = 0.1,
+) -> dict:
+    """Centralized critic invocation that picks the structured path
+    when ``DECIPHER_STRUCTURED_OUTPUTS`` is enabled and the legacy
+    text+parse path otherwise. Both paths return a dict so callers
+    don't branch."""
+    if structured_outputs_enabled():
+        try:
+            return call_nova_pro_structured(
+                prompt,
+                json_schema=schema,
+                system_prompt=system_prompt,
+                max_tokens=max_tokens,
+                temperature=temperature,
+            )
+        except Exception as e:
+            sys.stderr.write(
+                f"[critic] structured path failed; falling back: {e}\n"
+            )
+            sys.stderr.flush()
+    raw = call_nova_pro(
+        prompt,
+        system_prompt=system_prompt,
+        max_tokens=max_tokens,
+        temperature=temperature,
+    )
+    parsed = parse_json_response(raw)
+    return parsed if isinstance(parsed, dict) else {}
 
 _ISSUE_TYPES = {
     "gap",
@@ -400,16 +488,15 @@ def run_coverage_critic(
     )
 
     try:
-        raw = call_nova_pro(
+        parsed = _call_critic(
             prompt,
             system_prompt=(
                 "You are a strict but fair research-answer reviewer. "
                 "Return valid JSON only."
             ),
+            schema=_COVERAGE_SCHEMA,
             max_tokens=700,
-            temperature=0.1,
         )
-        parsed = parse_json_response(raw)
         if not isinstance(parsed, dict):
             return _passed_verdict("non-dict response")
         verdict_raw = str(parsed.get("verdict", "pass")).strip().lower()
@@ -453,17 +540,16 @@ def run_factcheck_critic(
     )
 
     try:
-        raw = call_nova_pro(
+        parsed = _call_critic(
             prompt,
             system_prompt=(
                 "You are a meticulous fact-checker. Only flag claims that are "
                 "contradicted by or absent from the cited source. Return valid "
                 "JSON only."
             ),
+            schema=_ACCURACY_SCHEMA,
             max_tokens=700,
-            temperature=0.1,
         )
-        parsed = parse_json_response(raw)
         if not isinstance(parsed, dict):
             parsed = {}
         verdict_raw = str(parsed.get("verdict", "pass")).strip().lower()
@@ -550,16 +636,15 @@ def run_concise_critic(
     )
 
     try:
-        raw = call_nova_pro(
+        parsed = _call_critic(
             prompt,
             system_prompt=(
                 "You review short factual answers for deflection, missing "
                 "numbers, and citation alignment. Return valid JSON only."
             ),
+            schema=_ACCURACY_SCHEMA,
             max_tokens=500,
-            temperature=0.1,
         )
-        parsed = parse_json_response(raw)
         if not isinstance(parsed, dict):
             parsed = {}
         verdict_raw = str(parsed.get("verdict", "pass")).strip().lower()
@@ -658,17 +743,16 @@ def run_depth_critic(
     )
 
     try:
-        raw = call_nova_pro(
+        parsed = _call_critic(
             prompt,
             system_prompt=(
                 "You review research answers for depth. Only flag bullets that "
                 "are genuinely shallow relative to what the cited source offers. "
                 "Return valid JSON only."
             ),
+            schema=_ACCURACY_SCHEMA,
             max_tokens=900,
-            temperature=0.1,
         )
-        parsed = parse_json_response(raw)
         if not isinstance(parsed, dict):
             parsed = {}
         verdict_raw = str(parsed.get("verdict", "pass")).strip().lower()
