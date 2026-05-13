@@ -332,23 +332,47 @@ def agent_node(state: DecipherAgentState) -> dict:
             'with `"sources": []`.'
         )
     elif iteration == 0 and query_type in ("simple_fact", "realtime"):
-        search_target = resolved_query or query
-        followup_note = ""
-        if resolved_query and resolved_query.strip().lower() != query.strip().lower():
-            followup_note = (
-                f'\n\nThe user\'s latest message ("{query}") is a follow-up that '
-                f"inherits context from the prior conversation. Treat it as: "
-                f'"{resolved_query}". Use THIS expanded form for your web_search '
-                "query — do NOT search the raw follow-up verbatim."
+        # Trivial-no-retrieval shortcut: when the planner marks a
+        # simple_fact query as `requires_retrieval=false` (pure
+        # arithmetic, named constants, stable definitions), skip the
+        # forced web_search and answer directly from model knowledge.
+        # This mirrors the conversational-branch pattern above and
+        # prevents irrelevant pages (e.g. a YouTube fraction-math
+        # video for "what is 2+3") from being cited as sources.
+        # `realtime` always requires retrieval, so this shortcut is
+        # gated to simple_fact only — and the planner's normalization
+        # already forces requires_retrieval=true on every other intent
+        # plus on simple_fact when DECIPHER_DIRECT_ANSWER_TRIVIAL=0.
+        requires_retrieval = bool(intent_plan.get("requires_retrieval", True))
+        if query_type == "simple_fact" and not requires_retrieval:
+            user_prompt += (
+                "\n\nNote: The router classified this query as a TRIVIAL "
+                "SIMPLE_FACT (e.g. arithmetic, a named constant, or a "
+                "stable definition the model knows reliably). Do NOT "
+                "call any tools. Answer directly from your own knowledge "
+                "in 1-3 sentences and return `\"sources\": []`. Do NOT "
+                "fabricate citations — if you cannot answer confidently "
+                "without retrieval, respond with a brief disclaimer and "
+                "still return `\"sources\": []`."
             )
-        user_prompt += (
-            f"\n\nNote: The router classified this query as {query_type.upper()}. "
-            f'In this first turn, call web_search with query="{search_target}" '
-            "(and for realtime, plan to call web_page_read on the top URL in the "
-            "next turn). Do NOT call knowledge_base_search for this kind of query "
-            "— the answer should come from live/authoritative web sources only."
-            f"{followup_note}"
-        )
+        else:
+            search_target = resolved_query or query
+            followup_note = ""
+            if resolved_query and resolved_query.strip().lower() != query.strip().lower():
+                followup_note = (
+                    f'\n\nThe user\'s latest message ("{query}") is a follow-up that '
+                    f"inherits context from the prior conversation. Treat it as: "
+                    f'"{resolved_query}". Use THIS expanded form for your web_search '
+                    "query — do NOT search the raw follow-up verbatim."
+                )
+            user_prompt += (
+                f"\n\nNote: The router classified this query as {query_type.upper()}. "
+                f'In this first turn, call web_search with query="{search_target}" '
+                "(and for realtime, plan to call web_page_read on the top URL in the "
+                "next turn). Do NOT call knowledge_base_search for this kind of query "
+                "— the answer should come from live/authoritative web sources only."
+                f"{followup_note}"
+            )
     elif iteration == 0 and query_type == "research":
         search_target = resolved_query or query
         is_followup = (
@@ -386,8 +410,18 @@ def agent_node(state: DecipherAgentState) -> dict:
 
             upload_depth = (intent_plan.get("upload_depth") or "concise").lower()
             upload_in_domain = bool(intent_plan.get("upload_in_domain"))
+            # Augmentation tiers (decoupled from depth — KB lookup is
+            # gated purely on whether the upload is in-domain, because
+            # off-domain KB hits bring noise no matter the depth):
+            #   - in-domain  → KB + web (full enrichment).
+            #   - off-domain → web only (no KB at any depth, to avoid
+            #     filename collisions and irrelevant cross-references).
+            augment_with_kb_and_web = bool(upload_in_domain)
+            augment_with_web_only = (
+                not augment_with_kb_and_web and len(uploaded_files) >= 1
+            )
             augment_with_external = (
-                upload_depth == "detailed" or upload_in_domain
+                augment_with_kb_and_web or augment_with_web_only
             )
 
             preview_topic = ""
@@ -405,7 +439,7 @@ def agent_node(state: DecipherAgentState) -> dict:
                 for fid, fname in file_specs
             ]
             extra_lines: list[str] = []
-            if augment_with_external and preview_topic:
+            if augment_with_kb_and_web and preview_topic:
                 safe_topic = preview_topic.replace('"', "'")[:200]
                 extra_lines.append(
                     f'  - knowledge_base_search with '
@@ -414,6 +448,12 @@ def agent_node(state: DecipherAgentState) -> dict:
                 extra_lines.append(
                     f'  - web_search with '
                     f'query="{safe_topic}"  # related external sources'
+                )
+            elif augment_with_web_only and preview_topic:
+                safe_topic = preview_topic.replace('"', "'")[:200]
+                extra_lines.append(
+                    f'  - web_search with '
+                    f'query="{safe_topic}"  # external context for off-domain upload'
                 )
 
             all_lines = upload_lines + extra_lines
@@ -432,7 +472,7 @@ def agent_node(state: DecipherAgentState) -> dict:
                 )
 
             depth_note = ""
-            if augment_with_external:
+            if augment_with_kb_and_web:
                 if upload_depth == "detailed":
                     depth_note = (
                         " The user asked for DEPTH on an upload, so ALSO "
@@ -449,6 +489,32 @@ def agent_node(state: DecipherAgentState) -> dict:
                         "KB + web probe on the upload's topic to find "
                         "related evidence. The file is still the primary "
                         "anchor — only cite KB/web if clearly on-topic."
+                    )
+            elif augment_with_web_only:
+                if upload_depth == "detailed":
+                    depth_note = (
+                        " The upload is off-domain for our USAID KB, so "
+                        "do NOT call knowledge_base_search at all "
+                        "(filenames collide with unrelated KB docs and "
+                        "off-domain hits would dilute the answer). DO "
+                        "call web_search on the preview topic — the user "
+                        "asked for depth, so the writer will use the web "
+                        "results LIBERALLY to elaborate on each topic "
+                        "the file covers (definitions, how things work, "
+                        "comparable tools, background). The file is "
+                        "always the subject; web is the elaboration "
+                        "layer."
+                    )
+                else:
+                    depth_note = (
+                        " The upload is off-domain for our USAID KB, so "
+                        "do NOT call knowledge_base_search (filenames "
+                        "collide with unrelated KB docs). DO call "
+                        "web_search on the preview topic to enrich the "
+                        "file summary with external context "
+                        "(definitions, comparable tools, background). "
+                        "The file remains the primary anchor — only "
+                        "cite the web for context the file doesn't cover."
                     )
             else:
                 depth_note = (
@@ -472,20 +538,57 @@ def agent_node(state: DecipherAgentState) -> dict:
                 f"{followup_note}"
             )
         elif requires_kb:
-            user_prompt += (
-                f"\n\nNote: The router classified this query as RESEARCH and "
-                f"flagged it as in-domain for the USAID development knowledge "
-                f"base. MANDATORY first turn: call BOTH tools in parallel — "
-                f'knowledge_base_search with query="{search_target}" AND '
-                f'web_search with query="{search_target}". This is required even '
-                "when the query is a short follow-up; do NOT skip searches and do "
-                "NOT call web_page_read alone. After the results return, the "
-                "system will auto-deep-read top KB docs and auto-fetch top web "
-                "pages, then you hand off to the synthesizer with "
-                "`ready_to_synthesize: true` and 3-5 outline_hints. Your ONLY "
-                "job this turn is to emit those two tool_calls."
-                f"{followup_note}"
-            )
+            answer_style = (intent_plan.get("answer_style") or "").strip().lower()
+            if answer_style == "recommendation":
+                # Recommendation pivot: the planner classified this as a
+                # project-grounded recommendation request (specific
+                # context + intervention question). Mandate a 3-call
+                # parallel — KB + web + intervention_finder — so the
+                # writer has cross-project evidence in addition to the
+                # raw retrieval. The intervention_finder tool is the
+                # specialist that synthesizes "what worked, where, with
+                # what evidence strength" from prior projects, which is
+                # exactly what the recommendation framing needs.
+                # Inputs for intervention_finder are extracted from the
+                # resolved_query: ``area`` is the topic verb (e.g.
+                # "malnutrition interventions"), ``context`` is the
+                # geo/population qualifier when present.
+                user_prompt += (
+                    f"\n\nNote: The router classified this query as RESEARCH and "
+                    f"flagged it as a RECOMMENDATION request grounded in the USAID "
+                    f"development knowledge base. MANDATORY first turn: call THREE "
+                    f"tools in PARALLEL — \n"
+                    f'  - knowledge_base_search with query="{search_target}"\n'
+                    f'  - web_search with query="{search_target}"\n'
+                    f'  - intervention_finder with input={{"area": "{search_target}", '
+                    f'"context": "<extract the country/region/population from the '
+                    f'query, or empty string>", "outcome": "<the desired outcome, '
+                    f'or empty string>"}}\n'
+                    "This is required even when the query is a short follow-up; do "
+                    "NOT skip any of the three calls and do NOT call web_page_read "
+                    "alone. After the results return, the system will auto-deep-read "
+                    "top KB docs and auto-fetch top web pages, then you hand off to "
+                    "the synthesizer with `ready_to_synthesize: true` and 3-5 "
+                    "outline_hints framed as recommendation buckets (treatment, "
+                    "prevention, community-based, etc.). Your ONLY job this turn is "
+                    "to emit those THREE tool_calls."
+                    f"{followup_note}"
+                )
+            else:
+                user_prompt += (
+                    f"\n\nNote: The router classified this query as RESEARCH and "
+                    f"flagged it as in-domain for the USAID development knowledge "
+                    f"base. MANDATORY first turn: call BOTH tools in parallel — "
+                    f'knowledge_base_search with query="{search_target}" AND '
+                    f'web_search with query="{search_target}". This is required even '
+                    "when the query is a short follow-up; do NOT skip searches and do "
+                    "NOT call web_page_read alone. After the results return, the "
+                    "system will auto-deep-read top KB docs and auto-fetch top web "
+                    "pages, then you hand off to the synthesizer with "
+                    "`ready_to_synthesize: true` and 3-5 outline_hints. Your ONLY "
+                    "job this turn is to emit those two tool_calls."
+                    f"{followup_note}"
+                )
         else:
             user_prompt += (
                 f"\n\nNote: The router classified this query as RESEARCH but "

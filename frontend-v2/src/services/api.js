@@ -372,3 +372,35 @@ export async function renameAnalysisConversation(projectId, convId, title) {
   if (!response.ok) throw new Error(`Failed to rename conversation (${response.status})`)
   return await response.json()
 }
+
+// ─── Decfinder API ───
+
+const DECFINDER_BASE = `${API_BASE_URL}/api/decfinder`
+
+export async function listDecfinderDocuments({ page = 1, per_page = 20, sort = 'relevance', signal } = {}) {
+  const headers = await getAuthHeaders()
+  const params = new URLSearchParams({
+    page: String(page),
+    per_page: String(per_page),
+    sort,
+  })
+  const response = handleResponseStatus(
+    await fetch(`${DECFINDER_BASE}/list?${params.toString()}`, { headers, signal })
+  )
+  if (!response.ok) throw new Error(`Failed to list documents (${response.status})`)
+  return await response.json()
+}
+
+export async function searchDecfinderDocuments({ query, filters = {}, page = 1, per_page = 20, sort = 'relevance', signal } = {}) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${DECFINDER_BASE}/search`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ query, filters, page, per_page, sort }),
+      signal,
+    })
+  )
+  if (!response.ok) throw new Error(`Failed to search documents (${response.status})`)
+  return await response.json()
+}
