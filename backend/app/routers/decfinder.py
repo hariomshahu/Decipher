@@ -1,9 +1,11 @@
 """
 Decfinder router: /api/decfinder/* endpoints.
 
-Thin FastAPI wrapper around the existing logic in `decfinder_api.py`
-(originally written for Flask) so the same document-discovery feature
-is reachable from the FastAPI server that the dev / prod stack runs.
+Native FastAPI implementation of the document-discovery feature. All the
+helpers and singletons (`clean_document_metadata`, `hybrid_retriever`,
+`filter_extractor`, `metadata_index`, `generate_presigned_url`) live in
+`app.services.decfinder_service` — there is no Flask dependency anywhere
+in the Decfinder stack.
 
 Only the endpoints actually consumed by the frontend-v2 Decfinder page
 are exposed: `list` and `search`. Filter options are intentionally
@@ -14,52 +16,29 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
-import os
 import re
-import sys
 from html import escape
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.dependencies.clients import get_s3
-
-# Ensure top-level backend modules are importable when this router is
-# loaded via `app.routers.decfinder` (mirrors what dependencies/clients.py
-# does for `retrieval_system` / `filter_extractor`).
-sys.path.insert(0, "/home/ec2-user/backend")
-
-# Reuse helpers + the Pinecone / HybridRetriever singletons created at
-# import time inside `decfinder_api`. This avoids a second Pinecone client
-# and keeps cleanup behavior consistent with the legacy Flask handler.
-from decfinder_api import (  # noqa: E402  (import after sys.path mutation)
+from app.services.decfinder_service import (
+    S3_BUCKET,
+    S3_METADATA_PREFIX,
     clean_document_metadata,
-    hybrid_retriever,
     filter_extractor,
+    generate_presigned_url,
+    hybrid_retriever,
     metadata_index,
+    s3_client,
 )
-
-S3_BUCKET = os.getenv("S3_BUCKET")
 
 router = APIRouter(prefix="/api/decfinder", tags=["decfinder"])
 
 # Estimated total document count — large enough to drive the v2 paginator
 # without forcing an O(N) S3 scan on every list request.
 ESTIMATED_TOTAL = 90000
-
-
-def _generate_presigned_url(s3_key: str, expiration: int = 3600) -> str | None:
-    s3 = get_s3()
-    try:
-        return s3.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": S3_BUCKET, "Key": s3_key},
-            ExpiresIn=expiration,
-        )
-    except Exception as e:
-        print(f"Error generating presigned URL: {e}")
-        return None
 
 
 def _doc_payload(
@@ -82,7 +61,7 @@ def _doc_payload(
         "summary": cleaned.get("summary", "") or "",
         "snippet": snippet,
         "s3_key": s3_key,
-        "url": _generate_presigned_url(s3_key) if s3_key else None,
+        "url": generate_presigned_url(s3_key) if s3_key else None,
         "score": score,
     }
 
@@ -204,10 +183,7 @@ def _sort_documents(docs: list[dict], sort: str) -> list[dict]:
 
 
 def _list_from_s3(page: int, per_page: int, sort: str = "relevance") -> dict:
-    """Mirror of decfinder_api._list_from_s3 (no filters path)."""
-    s3 = get_s3()
-    s3_metadata_prefix = os.getenv("S3_METADATA_PREFIX", "metadata/")
-
+    """List documents directly from S3 metadata files (no filters path)."""
     skip_count = (page - 1) * per_page
     fetch_count = per_page + 10
 
@@ -218,7 +194,7 @@ def _list_from_s3(page: int, per_page: int, sort: str = "relevance") -> dict:
     while len(metadata_file_keys) < fetch_count:
         list_kwargs: dict[str, Any] = {
             "Bucket": S3_BUCKET,
-            "Prefix": s3_metadata_prefix,
+            "Prefix": S3_METADATA_PREFIX,
             "MaxKeys": (
                 min(1000, skip_count - files_skipped + fetch_count)
                 if files_skipped < skip_count
@@ -228,7 +204,7 @@ def _list_from_s3(page: int, per_page: int, sort: str = "relevance") -> dict:
         if continuation_token:
             list_kwargs["ContinuationToken"] = continuation_token
 
-        response = s3.list_objects_v2(**list_kwargs)
+        response = s3_client.list_objects_v2(**list_kwargs)
         if "Contents" not in response:
             break
 
@@ -260,7 +236,7 @@ def _list_from_s3(page: int, per_page: int, sort: str = "relevance") -> dict:
 
     def _fetch(file_key: str) -> dict | None:
         try:
-            obj = s3.get_object(Bucket=S3_BUCKET, Key=file_key)
+            obj = s3_client.get_object(Bucket=S3_BUCKET, Key=file_key)
             return json.loads(obj["Body"].read().decode("utf-8"))
         except Exception as e:
             print(f"Error fetching {file_key}: {e}")
@@ -303,7 +279,7 @@ def _list_from_s3(page: int, per_page: int, sort: str = "relevance") -> dict:
 
 
 def _list_from_pinecone(page: int, per_page: int, filters: dict, sort: str = "relevance") -> dict:
-    """Mirror of decfinder_api._list_from_pinecone (filters path)."""
+    """List documents via the Pinecone metadata index (filters path)."""
     query_embedding = hybrid_retriever.get_embedding("document report")
     if not query_embedding:
         raise HTTPException(status_code=500, detail="Failed to generate query embedding")

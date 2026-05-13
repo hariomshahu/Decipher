@@ -46,14 +46,12 @@ except ImportError as e:
     print(f"Warning: Chat API not available: {e}")
     CHAT_ENABLED = False
 
-# Import and register Decfinder routes
-try:
-    from decfinder_api import register_decfinder_routes
-    register_decfinder_routes(app)
-    DECFINDER_ENABLED = True
-except ImportError as e:
-    print(f"Warning: Decfinder API not available: {e}")
-    DECFINDER_ENABLED = False
+# Decfinder is now served exclusively by the FastAPI router at
+# `app.routers.decfinder` (imported from `app.main`). The legacy Flask
+# implementation has been removed along with its Flask dependency, so
+# this Flask runner no longer exposes /api/decfinder/* routes — run the
+# FastAPI app (`uvicorn app.main:app`) for the production stack.
+DECFINDER_ENABLED = False
 
 # Import and register MEL Agent routes
 try:
