@@ -12,7 +12,7 @@ The Planner owns INTENT. It produces a typed `IntentPlan` describing:
 - `retrieval_plan`         — [{sub_question, rationale, preferred_tools, must_cover}]
                              (used only when intent == "research")
 - `requires_kb`            — whether the USAID dev KB is in-domain
-- `answer_style`           — concise | deep_research | clarify_only
+- `answer_style`           — concise | deep_research | recommendation | clarify_only
 - `reason`                 — one-sentence justification (for logs, not the UI)
 
 Unlike the old `classify_query`, the Planner:
@@ -36,6 +36,7 @@ run correctly.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
@@ -54,7 +55,44 @@ _ALLOWED_INTENTS = {
 
 _ALLOWED_SCOPE_SIGNALS = {"reset", "broaden", "narrow", "continue", "fresh"}
 
-_ALLOWED_ANSWER_STYLES = {"concise", "deep_research", "clarify_only"}
+_ALLOWED_ANSWER_STYLES = {"concise", "deep_research", "recommendation", "clarify_only"}
+
+
+def _recommend_pivot_enabled() -> bool:
+    """``DECIPHER_INTERVENTION_RECOMMEND`` controls whether the planner
+    is allowed to emit ``answer_style="recommendation"`` and whether
+    the retrieval plan is allowed to list ``intervention_finder`` as a
+    preferred tool.
+
+    Default ON. Set to ``0``/``false``/``off``/``no`` to roll back: the
+    planner normalization will downgrade ``recommendation`` to
+    ``deep_research`` and strip ``intervention_finder`` from
+    ``preferred_tools``, restoring exactly the pre-pivot behavior.
+
+    Single source of truth: every layer that branches on the new
+    ``recommendation`` style (researcher tool policy, agent first-turn
+    block, writer style note) sees a normalized plan, so flipping this
+    one flag is enough to disable the pivot end-to-end."""
+    return (os.environ.get("DECIPHER_INTERVENTION_RECOMMEND", "1") or "").strip().lower() not in (
+        "0", "false", "off", "no",
+    )
+
+
+def _direct_answer_trivial_enabled() -> bool:
+    """``DECIPHER_DIRECT_ANSWER_TRIVIAL`` controls whether the planner
+    is allowed to emit ``requires_retrieval=false`` on trivial
+    simple_fact queries (arithmetic, named constants, stable
+    definitions answerable from model knowledge).
+
+    Default ON. Set to ``0``/``false``/``off``/``no`` to roll back:
+    the planner normalization forces ``requires_retrieval=true`` on
+    every plan, so the agent first-turn keeps mandating a
+    ``web_search`` call exactly as it did before this fix. The agent
+    branches off the normalized plan, so flipping this flag is
+    enough to disable the no-retrieval path end-to-end."""
+    return (os.environ.get("DECIPHER_DIRECT_ANSWER_TRIVIAL", "1") or "").strip().lower() not in (
+        "0", "false", "off", "no",
+    )
 
 
 _OBVIOUS_GREETING_RE = re.compile(
@@ -180,13 +218,14 @@ A single JSON object with these fields (all required, no extras):
     {{
       "sub_question": "focused sub-question",
       "rationale": "why this sub-question",
-      "preferred_tools": ["knowledge_base_search" | "web_search" | "web_page_read"],
+      "preferred_tools": ["knowledge_base_search" | "web_search" | "web_page_read" | "intervention_finder"],
       "must_cover": ["term or entity", "..."]
     }}
   ],
   "requires_kb": true | false,
+  "requires_retrieval": true | false,
   "upload_primary": true | false,
-  "answer_style": "concise" | "deep_research" | "clarify_only",
+  "answer_style": "concise" | "deep_research" | "recommendation" | "clarify_only",
   "reason": "one-sentence justification of all the above"
 }}
 ```
@@ -196,8 +235,23 @@ A single JSON object with these fields (all required, no extras):
 - `conversational` — greetings, thanks, small talk, meta ("who are you"), pure acknowledgements. No retrieval. `answer_style=concise`, `retrieval_plan=[]`, `resolved_query=""`.
 - `realtime` — asks for CURRENT/LIVE information that changes by the hour: today's weather, current stock price, live score, "right now". Requires web_search + web_page_read. `answer_style=concise`.
 - `simple_fact` — single-fact question answerable in 2-4 sentences (definitions, stable facts, single numbers). `answer_style=concise`.
-- `research` — multi-aspect analytical question that benefits from a structured multi-section answer with many citations. `answer_style=deep_research`.
+- `research` — multi-aspect analytical question that benefits from a structured multi-section answer with many citations. `answer_style=deep_research` by default; see the `recommendation` rule below for when to upgrade.
 - `clarify` — the follow-up is ambiguous (multiple antecedents, unclear scope, or mismatched domain). `answer_style=clarify_only`. ONLY use this when at least TWO of the `clarification_candidates` are genuinely plausible interpretations — do NOT use clarify as a cop-out when the intent is actually obvious.
+
+## `answer_style = "recommendation"` rule (research only)
+
+When `intent = "research"` AND the user is asking what interventions to take / what works / how to address a problem AND a specific context is identifiable in the query (country, region, target population, sector, or named program area), set `answer_style = "recommendation"` instead of `deep_research`.
+
+Trigger phrasings (non-exhaustive): "intervention(s) to tackle X", "how to address X in Y", "what works for X", "best ways to reduce X", "recommend X for Y", "what should we do about X", "design a program for X in Y", "ideas for tackling X".
+
+When you set `answer_style = "recommendation"`:
+- Include AT LEAST ONE sub-question in `retrieval_plan` whose `preferred_tools` lists `intervention_finder` first (or alongside `knowledge_base_search`). The agent will use it to surface evidence-backed interventions from prior projects in similar contexts.
+- The downstream writer will reframe each section as recommendation cards grounded in past projects and replace the "Bottom line" closing with "Next steps". Make sure your sub-questions describe concrete intervention buckets (treatment, prevention, community-based, etc.) rather than literature-review angles.
+
+Do NOT use `recommendation` when:
+- The user is asking for evidence neutrally ("what does research show about malnutrition", "literature review on CMAM"). Use `deep_research`.
+- No specific context is identifiable (e.g. "what is malnutrition"). Use `deep_research` or `simple_fact` as appropriate.
+- The query is realtime/conversational/clarify.
 
 ## Scope-signal definitions — THIS IS THE KEY FIX
 
@@ -238,6 +292,32 @@ When true, emit 2-3 `clarification_candidates` describing the plausible interpre
 - `realtime` and `conversational` → ALWAYS false.
 - `simple_fact` → false unless clearly development-related.
 
+## `requires_retrieval` guidance — DEFAULT TRUE, set FALSE only on trivial queries
+
+`requires_retrieval` controls whether the agent must call any retrieval tool (web_search, knowledge_base_search, etc.) on the first turn, OR whether it can answer directly from model knowledge with empty `sources`. Default to TRUE; set FALSE only for the narrow trivial cases below.
+
+Set `requires_retrieval = false` ONLY when ALL of these hold:
+- `intent = simple_fact` or `intent = conversational` (NEVER for `realtime`, `research`, or `clarify`).
+- The answer is reliably reproducible from a competent LLM's parametric knowledge — no fresh data, no jurisdiction-specific facts, no domain expertise dependency.
+- The query is one of these trivial categories:
+  - **Pure arithmetic / unit conversion** the model can compute deterministically (e.g. "what is 2+3", "convert 5 km to miles", "what is 15% of 240").
+  - **Universally-known constants** (e.g. "speed of light", "boiling point of water in Celsius", "number of continents", "value of pi to 4 decimals").
+  - **Stable definitions of common acronyms or terms** that have a single accepted meaning the model already knows (e.g. "what does CMAM stand for", "what is RUTF", "define epidemiology"). NOT for definitions where authoritative attribution matters (e.g. legal definitions, policy definitions, contested clinical definitions).
+  - **Trivial language tasks** (translation of a single common word, spelling, simple grammar).
+
+Set `requires_retrieval = true` (the default) whenever ANY of these hold:
+- `intent = realtime` (always — live data needs fresh sources).
+- `intent = research` (always — multi-aspect answers need cited evidence).
+- `intent = clarify` (always — clarifier doesn't gate retrieval).
+- The query asks about a specific country, organization, person, program, dataset, statistic, year, version, or named entity. Examples: "population of Niger" (FALSE looks tempting but the number drifts year-over-year — keep TRUE), "GDP of Kenya in 2024", "what is USAID's BHA budget", "who is the current SecGen of the UN".
+- The answer requires authoritative attribution because the user might cite it (most development questions, most policy questions, most scientific claims).
+- You're not >95% sure the model would produce the correct answer unaided.
+
+When in doubt, set TRUE. Over-retrieval costs latency; under-retrieval costs accuracy and trust — accuracy wins.
+
+For `conversational`, `requires_retrieval` is moot (the agent never retrieves on conversational turns) — emit `false` for consistency.
+For `realtime` and `research`, ALWAYS emit `true`.
+
 ## Rules when documents are attached — READ THIS SECTION CAREFULLY
 
 When `attached_documents` is non-empty, the attached file(s) ARE the primary context. The user did the work of uploading them — they almost always want the file(s) read, not a generic KB/web search. Do NOT ask them to clarify. Do NOT send the query to the knowledge base or the web unless the file(s) clearly lack the info.
@@ -269,25 +349,30 @@ The user may misspell, drop letters, or write in pidgin/broken English ("explain
 
 For `research` queries ONLY, emit 3-5 distinct sub-questions, each with rationale, preferred tools, and a `must_cover` list of entities/terms the retrieval must hit. For other intents, return `retrieval_plan=[]`.
 
-Allowed `preferred_tools`: `knowledge_base_search`, `web_search`, `web_page_read`, `upload_analyzer`.
+Allowed `preferred_tools`: `knowledge_base_search`, `web_search`, `web_page_read`, `upload_analyzer`, `intervention_finder` (use `intervention_finder` only when `answer_style="recommendation"`).
 
-Good retrieval_plan for "most effective interventions to solve malnutrition in children under 5":
+Good retrieval_plan for "most effective interventions to solve malnutrition in children under 5" (recommendation framing — there is a clear context: "children under 5", and the verb is "interventions"):
 ```
 [
+  {{"sub_question": "Evidence-backed interventions for under-5 malnutrition (cross-project comparison)", "rationale": "Surface what worked in prior similar projects, with evidence strength", "preferred_tools": ["intervention_finder", "knowledge_base_search"], "must_cover": ["intervention", "evidence", "recovery"]}},
   {{"sub_question": "Acute malnutrition treatment (CMAM, RUTF, therapeutic feeding)", "rationale": "Core treatment evidence", "preferred_tools": ["knowledge_base_search", "web_search"], "must_cover": ["CMAM", "RUTF", "recovery rate"]}},
   {{"sub_question": "Preventive nutrition (complementary feeding, micronutrient supplementation, breastfeeding)", "rationale": "Prevention pillar", "preferred_tools": ["knowledge_base_search"], "must_cover": ["breastfeeding", "stunting"]}},
   {{"sub_question": "Community-based and multisectoral interventions (BCC, WASH, food security)", "rationale": "Structural drivers", "preferred_tools": ["knowledge_base_search", "web_search"], "must_cover": ["BCC", "WASH"]}},
   {{"sub_question": "Implementation, coverage, and scaling evidence", "rationale": "So/what for policy", "preferred_tools": ["web_search"], "must_cover": ["scale", "coverage"]}}
 ]
 ```
+For this query, `answer_style="recommendation"`.
 
 ## Worked examples (follow these patterns)
 
-- Query="hi", any history → `intent=conversational, scope_signal=fresh, resolved_query="", requires_kb=false, retrieval_plan=[]`.
-- Query="current weather in chicago", no history → `intent=realtime, scope_signal=fresh, resolved_query="current weather in Chicago", requires_kb=false, retrieval_plan=[]`.
-- Query="tomorrow?" after a Chicago-weather answer → `intent=realtime, scope_signal=continue, resolved_query="weather forecast tomorrow in Chicago", requires_kb=false`.
-- Query="current price of nvidia stock" → `intent=realtime, scope_signal=fresh, resolved_query="current price of NVIDIA stock (NVDA)", requires_kb=false`.
-- Query="What factors have contributed to the recent changes in NVIDIA's stock price?" → `intent=research, scope_signal=narrow, requires_kb=false`, retrieval_plan over market-driver sub-questions.
+- Query="hi", any history → `intent=conversational, scope_signal=fresh, resolved_query="", requires_kb=false, requires_retrieval=false, retrieval_plan=[]`.
+- Query="what is 2+3" → `intent=simple_fact, scope_signal=fresh, resolved_query="what is 2+3", requires_kb=false, requires_retrieval=false, retrieval_plan=[]` (pure arithmetic, model answers directly with no sources).
+- Query="what does CMAM stand for" → `intent=simple_fact, requires_kb=false, requires_retrieval=false` (stable definition).
+- Query="population of Niger" → `intent=simple_fact, requires_kb=true, requires_retrieval=true` (entity-specific number, drifts over time, attribution matters).
+- Query="current weather in chicago", no history → `intent=realtime, scope_signal=fresh, resolved_query="current weather in Chicago", requires_kb=false, requires_retrieval=true, retrieval_plan=[]`.
+- Query="tomorrow?" after a Chicago-weather answer → `intent=realtime, scope_signal=continue, resolved_query="weather forecast tomorrow in Chicago", requires_kb=false, requires_retrieval=true`.
+- Query="current price of nvidia stock" → `intent=realtime, scope_signal=fresh, resolved_query="current price of NVIDIA stock (NVDA)", requires_kb=false, requires_retrieval=true`.
+- Query="What factors have contributed to the recent changes in NVIDIA's stock price?" → `intent=research, scope_signal=narrow, requires_kb=false, requires_retrieval=true`, retrieval_plan over market-driver sub-questions.
 - Query="tell me more" after an Apple-stock answer, when the last answer discussed ONE clear topic → `intent=research, scope_signal=continue, needs_clarification=false, resolved_query="detailed factors driving Apple stock growth"`.
 - Query="tell me about it" after an answer discussing THREE distinct programs → `intent=clarify, needs_clarification=true, clarification_candidates=[{{"label": "...", "question": "..."}}, ...]`.
 - Session started with "most effective interventions to solve malnutrition in children under 5", then the conversation drilled into a specific Chile program, then user says "can you make a proposal highlighting all interventions we can take" → `intent=research, scope_signal=RESET, requires_kb=true, resolved_query="Comprehensive proposal of all effective interventions to solve malnutrition in children under 5 across treatment, prevention, and community-based approaches"`. NOT a Chile-only answer.
@@ -451,8 +536,11 @@ def _upload_research_plan(
 
     depth:
       - "concise" (default): short-imperative "explain" on fresh upload.
-        Only upload_analyzer is mandated; KB/web are optional auxiliary
-        only if the file looks clearly in-domain.
+        upload_analyzer is mandated. If the upload is in-domain we ALSO
+        probe KB+web for context; if the upload is off-domain we still
+        probe **web only** (skipping KB to avoid filename collisions
+        with unrelated USAID docs) so the summary can be enriched with
+        external context the model can't supply on its own.
       - "detailed": user asked for depth ("in detail", "elaborate",
         "deep dive"). Adds KB + web sub-questions so the writer has
         outside context to draw on. Writer routes to the full
@@ -499,33 +587,59 @@ def _upload_research_plan(
     ]
 
     in_domain = _upload_looks_in_domain(uploaded_files)
-    # Schedule KB + web sub-questions on the preview topic whenever
-    # EITHER the upload looks in-domain OR the user asked for depth.
-    # The query for KB/web is the preview (NOT the filename, which
-    # collides with unrelated KB docs).
-    if depth == "detailed" or in_domain:
-        preview_topic = _extract_preview_topic(uploaded_files)
-        if preview_topic:
+    preview_topic = _extract_preview_topic(uploaded_files)
+    # Schedule supplementary retrieval on the upload's preview topic
+    # (NOT the filename — filenames like "PN-AAC-669.txt" collide with
+    # unrelated KB docs). KB inclusion is gated PURELY on whether the
+    # upload looks in-domain — depth doesn't unlock KB lookup, because
+    # KB hits on off-domain topics (cultural-heritage research for a
+    # B2B product proposal, etc.) just bloat the answer with irrelevant
+    # citations and trip the rigid research-writer scaffolding.
+    #
+    # - in-domain  → KB + web (any depth).
+    # - off-domain → web only (any depth). Detailed-depth off-domain
+    #   uploads still get a deeper answer because the writer scales its
+    #   length/elaboration off `upload_depth` directly.
+    if preview_topic:
+        if in_domain:
             retrieval_plan.append({
                 "sub_question": (
                     "Relevant external context and prior evidence on the "
                     "topic(s) covered by the uploaded document(s)"
                 ),
                 "rationale": (
-                    "The uploaded document is in-domain (or the user "
-                    "asked for depth). Probe the KB and web for related "
-                    "USAID documents, reports, or published analyses "
-                    "that can enrich or contextualize the upload."
+                    "The uploaded document is in-domain. Probe the KB "
+                    "and web for related USAID documents, reports, or "
+                    "published analyses that can enrich or contextualize "
+                    "the upload."
                 ),
                 "preferred_tools": ["knowledge_base_search", "web_search"],
                 "must_cover": [],
             })
+        else:
+            retrieval_plan.append({
+                "sub_question": (
+                    "External web context for the topic(s) covered by "
+                    "the uploaded document(s)"
+                ),
+                "rationale": (
+                    "Off-domain upload — KB lookup is skipped to avoid "
+                    "filename collisions with unrelated USAID docs and "
+                    "off-domain noise in the answer. A web pass on the "
+                    "preview topic adds useful context (definitions, "
+                    "comparable tools, prior art) that the model can't "
+                    "reliably supply unaided. Depth (concise vs "
+                    "detailed) is honored downstream by the writer."
+                ),
+                "preferred_tools": ["web_search"],
+                "must_cover": [],
+            })
 
-    # `requires_kb` is TRUE whenever the upload looks in-domain OR the
-    # user asked for depth. Only pure off-domain uploads (appointment
-    # notices, resumes, lecture slides) skip the KB mandate, to avoid
-    # filename-collision citations.
-    requires_kb = in_domain or depth == "detailed"
+    # `requires_kb` is gated purely on in-domain status. Off-domain
+    # uploads always skip the KB mandate (regardless of depth) — they
+    # get web-only enrichment above, and the writer scales depth from
+    # `upload_depth` directly.
+    requires_kb = in_domain
 
     return {
         "intent": "research",
@@ -535,6 +649,7 @@ def _upload_research_plan(
         "clarification_candidates": [],
         "retrieval_plan": retrieval_plan,
         "requires_kb": requires_kb,
+        "requires_retrieval": True,
         "answer_style": "deep_research" if depth == "detailed" else "concise",
         "upload_primary": True,
         "upload_depth": depth,
@@ -552,6 +667,7 @@ def _conversational_plan(reason: str) -> dict:
         "clarification_candidates": [],
         "retrieval_plan": [],
         "requires_kb": False,
+        "requires_retrieval": False,
         "answer_style": "concise",
         "reason": reason,
     }
@@ -570,6 +686,7 @@ def _safe_research_fallback(query: str, reason: str) -> dict:
         "clarification_candidates": [],
         "retrieval_plan": [],
         "requires_kb": True,
+        "requires_retrieval": True,
         "answer_style": "deep_research",
         "reason": reason,
     }
@@ -599,6 +716,8 @@ def _normalize_retrieval_plan(raw: Any) -> list[dict]:
         "web_page_read",
         "upload_analyzer",
     }
+    if _recommend_pivot_enabled():
+        allowed_tools.add("intervention_finder")
     out: list[dict] = []
     for item in raw[:5]:
         if not isinstance(item, dict):
@@ -686,6 +805,51 @@ def _normalize_plan(raw: dict, query: str) -> dict:
         else:
             answer_style = "concise"
 
+    # `recommendation` is only valid for research intent. If the model
+    # mis-emits it on a non-research intent, fall back to that intent's
+    # natural style.
+    if answer_style == "recommendation" and intent != "research":
+        if intent == "clarify":
+            answer_style = "clarify_only"
+        else:
+            answer_style = "concise"
+
+    # Feature-flag rollback: if the recommendation pivot is disabled,
+    # downgrade the planner's recommendation style to deep_research and
+    # strip intervention_finder from the retrieval plan. Every
+    # downstream branch keys off `answer_style`, so this single coercion
+    # restores pre-pivot behavior end-to-end.
+    if not _recommend_pivot_enabled():
+        if answer_style == "recommendation":
+            answer_style = "deep_research"
+        for sq in retrieval_plan:
+            sq["preferred_tools"] = [
+                t for t in (sq.get("preferred_tools") or [])
+                if t != "intervention_finder"
+            ] or ["knowledge_base_search", "web_search"]
+
+    # `requires_retrieval` controls whether the agent first-turn must
+    # call any retrieval tool. Default TRUE (safe — preserves the
+    # historical behavior). The planner LLM may set FALSE only on
+    # trivial simple_fact / conversational queries that the model can
+    # answer directly from parametric knowledge (e.g. "what is 2+3",
+    # "what does CMAM stand for"). This breaks the pre-fix behavior
+    # where every simple_fact query was forced through a web_search,
+    # which on math/definitional queries returned irrelevant pages
+    # cited as "sources".
+    requires_retrieval = bool(raw.get("requires_retrieval", True))
+    # Hard rails: only `simple_fact` and `conversational` are eligible
+    # for the no-retrieval shortcut. Any other intent forces TRUE,
+    # regardless of what the LLM emitted.
+    if intent not in ("simple_fact", "conversational"):
+        requires_retrieval = True
+    # Feature-flag rollback: when disabled, force TRUE everywhere so
+    # the agent first-turn keeps mandating a web_search exactly as it
+    # did pre-fix. A single env flip restores the old behavior
+    # end-to-end since the agent branches off the normalized plan.
+    if not _direct_answer_trivial_enabled():
+        requires_retrieval = True
+
     reason = str(raw.get("reason", "") or "").strip()[:240]
 
     upload_primary = bool(raw.get("upload_primary", False))
@@ -702,6 +866,7 @@ def _normalize_plan(raw: dict, query: str) -> dict:
         "clarification_candidates": clarification_candidates,
         "retrieval_plan": retrieval_plan,
         "requires_kb": requires_kb,
+        "requires_retrieval": requires_retrieval,
         "upload_primary": upload_primary,
         "upload_depth": upload_depth,
         "upload_in_domain": upload_in_domain,
@@ -792,6 +957,7 @@ def run_planner(
             f'[planner] query="{query[:80]}" intent={plan["intent"]} '
             f'scope={plan["scope_signal"]} '
             f'requires_kb={plan["requires_kb"]} '
+            f'requires_retrieval={plan.get("requires_retrieval", True)} '
             f'needs_clarify={plan["needs_clarification"]} '
             f'retrieval_plan={len(plan["retrieval_plan"])} '
             f'uploads={len(uploaded_files or [])} '

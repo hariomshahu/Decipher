@@ -271,9 +271,8 @@ def tool_policy_for_intent(intent_plan: dict, query_type: str) -> dict:
     # in-domain uploads, all tools are allowed so the writer can enrich
     # the answer with outside context.
     if (intent_plan or {}).get("upload_primary"):
-        depth = (intent_plan.get("upload_depth") or "concise").lower()
         in_domain = bool(intent_plan.get("upload_in_domain"))
-        if depth == "detailed" or in_domain:
+        if in_domain:
             return {
                 "preferred": ["upload_analyzer",
                               "knowledge_base_search", "web_search"],
@@ -282,8 +281,15 @@ def tool_policy_for_intent(intent_plan: dict, query_type: str) -> dict:
                               "web_search", "web_page_read"],
                 "blocked":   [],
             }
+        # Off-domain (any depth): web_search is PREFERRED alongside
+        # upload_analyzer so the agent enriches off-domain summaries
+        # with external context. KB stays blocked at all depths — KB
+        # hits on off-domain topics just bloat the answer with
+        # irrelevant citations and would trip the rigid research-writer
+        # scaffolding. Depth is handled by the writer, not by toggling
+        # KB on/off.
         return {
-            "preferred": ["upload_analyzer"],
+            "preferred": ["upload_analyzer", "web_search"],
             "allowed":   ["upload_analyzer", "web_search", "web_page_read"],
             "blocked":   ["knowledge_base_search"],
         }
@@ -307,10 +313,22 @@ def tool_policy_for_intent(intent_plan: dict, query_type: str) -> dict:
     )
 
     if requires_kb:
+        pref = ["knowledge_base_search", "document_deep_read", "web_search"]
+        allow = ["knowledge_base_search", "document_deep_read",
+                 "web_search", "web_page_read"]
+        # Recommendation pivot: surface intervention_finder as a first-class
+        # specialist tool when the planner asked for project-grounded
+        # recommendations. We insert at the front of `preferred` so the
+        # ReAct agent prompts the model to consider it on the first turn.
+        # See agent_node first-turn block — the 3-call mandate also fires
+        # off `answer_style`, so policy and prompt stay consistent.
+        style = (intent_plan or {}).get("answer_style", "")
+        if isinstance(style, str) and style.strip().lower() == "recommendation":
+            pref.insert(0, "intervention_finder")
+            allow.insert(0, "intervention_finder")
         return {
-            "preferred": ["knowledge_base_search", "document_deep_read", "web_search"],
-            "allowed":   ["knowledge_base_search", "document_deep_read",
-                          "web_search", "web_page_read"],
+            "preferred": pref,
+            "allowed":   allow,
             "blocked":   [],
         }
 
