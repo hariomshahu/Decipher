@@ -19,6 +19,7 @@ from app.routers.conversations import router as conversations_router
 from app.routers.analysis import router as analysis_router
 from app.routers.documents import router as documents_router
 from app.routers.decfinder import router as decfinder_router
+from app.routers.mel import router as mel_router
 
 _DEFAULT_ORIGINS = "https://d1hwm54siqkb6u.cloudfront.net,http://localhost:3000,http://localhost:5173"
 ALLOWED_ORIGINS = [
@@ -60,6 +61,7 @@ app.include_router(conversations_router)
 app.include_router(analysis_router)
 app.include_router(documents_router)
 app.include_router(decfinder_router)
+app.include_router(mel_router)
 
 
 @app.get("/")
@@ -69,6 +71,7 @@ async def root():
         "version": "2.0.0",
         "endpoints": {
             "chat": "/api/chat/*",
+            "mel": "/api/mel/*",
         },
     }
 
@@ -79,5 +82,11 @@ async def health():
         "success": True,
         "status": "healthy",
         "service": "Decipher API",
-        "modules": {"chat": True, "conversations": True, "analysis": True, "decfinder": True},
+        "modules": {
+            "chat": True,
+            "conversations": True,
+            "analysis": True,
+            "decfinder": True,
+            "mel": True,
+        },
     }

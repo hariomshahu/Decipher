@@ -83,7 +83,7 @@ const FEATURES = [
 
 export { FEATURES }
 
-const ENABLED_FEATURES = new Set(['chat', 'analysis', 'decfinder'])
+const ENABLED_FEATURES = new Set(['chat', 'analysis', 'decfinder', 'mel-agent'])
 
 export default function FeatureDropdown({ activeFeature, onSelectFeature }) {
   const [open, setOpen] = useState(false)

@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     allowed_extensions: set[str] = {"pdf", "docx", "txt"}
 
     conversations_table: str = "decipher-conversations"
+    mel_plans_table: str = "decipher-mel-plans"
 
     cognito_user_pool_id: str = ""
     cognito_client_id: str = ""
