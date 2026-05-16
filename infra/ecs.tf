@@ -69,6 +69,7 @@ resource "aws_ecs_task_definition" "app" {
         { name = "S3_TRACKER_KEY", value = "index_tracker/processed_files.json" },
         { name = "USE_NEW_MEL_GENERATION", value = "false" },
         { name = "CONVERSATIONS_TABLE", value = aws_dynamodb_table.conversations.name },
+        { name = "MEL_PLANS_TABLE", value = aws_dynamodb_table.mel_plans.name },
         { name = "SEARXNG_URL", value = "http://searxng.${var.app_name}.local:8080" },
         { name = "USE_AGENT_CHAT", value = "true" },
       ]

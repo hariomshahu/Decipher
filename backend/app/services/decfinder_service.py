@@ -17,6 +17,7 @@ import os
 from typing import Any
 
 import boto3
+from botocore.config import Config
 from dotenv import load_dotenv
 from pinecone import Pinecone
 
@@ -31,6 +32,12 @@ load_dotenv()
 PINECONE_API_KEY = os.getenv("PINECONE_API_KEY")
 S3_BUCKET = os.getenv("S3_BUCKET")
 AWS_REGION = os.getenv("AWS_REGION", "eu-north-1")
+# The S3 bucket (`usaid-processed-files`) lives in eu-north-1, but the
+# generic `AWS_REGION` env is set to us-east-1 in some environments
+# (Bedrock lives there). Use a dedicated `ANALYSIS_S3_REGION` for the
+# S3 client so SigV4 signs with the bucket's actual region — matches
+# the pattern in app/dependencies/clients.py.
+S3_REGION = os.getenv("ANALYSIS_S3_REGION", "eu-north-1")
 METADATA_INDEX_NAME = os.getenv("METADATA_INDEX_NAME", "usaid-metadata-prod")
 S3_METADATA_PREFIX = os.getenv("S3_METADATA_PREFIX", "metadata/")
 
@@ -38,7 +45,19 @@ S3_METADATA_PREFIX = os.getenv("S3_METADATA_PREFIX", "metadata/")
 # isn't slowed down by Pinecone / boto3 cold-start.
 _pc = Pinecone(api_key=PINECONE_API_KEY) if PINECONE_API_KEY else None
 metadata_index = _pc.Index(METADATA_INDEX_NAME) if _pc else None
-s3_client = boto3.client("s3", region_name=AWS_REGION)
+
+# eu-north-1 (and every region launched after Jan 2014) only accepts
+# SigV4 for S3, so we MUST force `signature_version="s3v4"` here —
+# otherwise older botocore versions emit SigV2 presigned URLs that
+# AWS rejects with `InvalidRequest: ... use AWS4-HMAC-SHA256`.
+s3_client = boto3.client(
+    "s3",
+    region_name=S3_REGION,
+    config=Config(
+        signature_version="s3v4",
+        s3={"addressing_style": "virtual"},
+    ),
+)
 
 hybrid_retriever = HybridRetriever()
 filter_extractor = FilterExtractor()

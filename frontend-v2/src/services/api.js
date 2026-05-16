@@ -404,3 +404,108 @@ export async function searchDecfinderDocuments({ query, filters = {}, page = 1, 
   if (!response.ok) throw new Error(`Failed to search documents (${response.status})`)
   return await response.json()
 }
+
+// ─── MEL Agent API ───
+
+const MEL_BASE = `${API_BASE_URL}/api/mel`
+
+async function _streamSse(url, body, onEvent, signal) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal,
+    })
+  )
+  if (!response.ok) throw new Error(`Request failed (${response.status})`)
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() || ''
+    for (const line of lines) {
+      if (line.trim() === '' || !line.startsWith('data: ')) continue
+      try {
+        onEvent(JSON.parse(line.substring(6)))
+      } catch (e) {
+        console.error('Error parsing MEL SSE:', e)
+      }
+    }
+  }
+}
+
+export async function streamGenerateMelPlan({ programInfo, planId = null, onEvent, signal } = {}) {
+  return _streamSse(
+    `${MEL_BASE}/generate/stream`,
+    { program_info: programInfo, plan_id: planId },
+    onEvent,
+    signal,
+  )
+}
+
+export async function streamRegenerateSection({ planId, sectionName, feedback, onEvent, signal } = {}) {
+  return _streamSse(
+    `${MEL_BASE}/section/regenerate/stream`,
+    { plan_id: planId, section_name: sectionName, feedback: feedback || null },
+    onEvent,
+    signal,
+  )
+}
+
+export async function streamMelFollowup({ planId, message, onEvent, signal } = {}) {
+  return _streamSse(
+    `${MEL_BASE}/chat/stream`,
+    { plan_id: planId, message },
+    onEvent,
+    signal,
+  )
+}
+
+export async function listMelPlans({ limit = 50, lastKey = null } = {}) {
+  const headers = await getAuthHeaders()
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (lastKey) params.set('last_key', lastKey)
+  const response = handleResponseStatus(
+    await fetch(`${MEL_BASE}/plans?${params.toString()}`, { headers })
+  )
+  if (response.status === 401) return { success: false, plans: [] }
+  if (!response.ok) throw new Error(`Failed to list MEL plans (${response.status})`)
+  return await response.json()
+}
+
+export async function getMelPlan(planId) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${MEL_BASE}/plans/${planId}`, { headers })
+  )
+  if (!response.ok) throw new Error(`Failed to load MEL plan (${response.status})`)
+  return await response.json()
+}
+
+export async function deleteMelPlan(planId) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${MEL_BASE}/plans/${planId}`, { method: 'DELETE', headers })
+  )
+  if (!response.ok) throw new Error(`Failed to delete MEL plan (${response.status})`)
+  return await response.json()
+}
+
+export async function formatMelPlan(melPlan) {
+  const headers = await getAuthHeaders()
+  const response = handleResponseStatus(
+    await fetch(`${MEL_BASE}/format`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ mel_plan: melPlan }),
+    })
+  )
+  if (!response.ok) throw new Error(`Failed to format MEL plan (${response.status})`)
+  return await response.json()
+}
