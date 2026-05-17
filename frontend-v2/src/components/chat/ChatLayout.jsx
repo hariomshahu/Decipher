@@ -2,12 +2,9 @@ import { useState, useCallback, useEffect, useRef } from 'react'
 import Sidebar from './Sidebar'
 import ChatView from './ChatView'
 import LoginModal from '../auth/LoginModal'
-import StatisticsPage from '../features/StatisticsPage'
 import DecfinderPage from '../features/DecfinderPage'
 import MelAgentPage from '../features/MelAgentPage'
-import FarAgentPage from '../features/FarAgentPage'
 import AnalysisPage from '../features/AnalysisPage'
-import EvidencePage from '../features/EvidencePage'
 import { useAuth } from '../../context/AuthContext'
 import {
   getConversations,
@@ -17,12 +14,9 @@ import {
 } from '../../services/api'
 
 const FEATURE_PAGES = {
-  'statistics': StatisticsPage,
   'decfinder': DecfinderPage,
   'mel-agent': MelAgentPage,
-  'far-agent': FarAgentPage,
   'analysis': AnalysisPage,
-  'evidence': EvidencePage,
 }
 
 export default function ChatLayout() {
