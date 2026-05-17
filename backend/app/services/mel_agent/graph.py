@@ -62,7 +62,6 @@ def route_after_chat_planner(state: MelAgentState) -> str:
 
 def route_section_dispatcher(state: MelAgentState) -> str:
     mode = state.get("mode", "generate")
-    queue = list(state.get("_refine_queue") or [])
 
     if mode == "patch_section":
         target = state.get("target_section") or ""
@@ -73,9 +72,16 @@ def route_section_dispatcher(state: MelAgentState) -> str:
         return "verifier"
 
     if mode == "chat_followup":
-        if not queue:
-            return "verifier"
-        return "section_writer"
+        # The dispatcher node sets target_section iff it just popped a
+        # patch off `_chat_queue`. When the queue is exhausted it clears
+        # target_section to "" — that's our cue to fall through to the
+        # verifier. (Previously this routed off `_refine_queue`, which is
+        # never populated in chat_followup mode, so the writer was always
+        # skipped and the user's follow-up silently did nothing.)
+        target = state.get("target_section") or ""
+        if target in SECTION_ORDER:
+            return "section_writer"
+        return "verifier"
 
     # generate mode: walk SECTION_ORDER, then drain queue from refinement.
     next_section = _next_generate_section(state)
@@ -101,7 +107,9 @@ def section_dispatcher_node(state: MelAgentState) -> dict:
             patches = (state.get("intent_plan") or {}).get("sections_to_patch") or []
             queue = list(patches)
         if not queue:
-            return {"_chat_queue": []}
+            # Nothing left to patch — explicitly clear target_section so
+            # route_section_dispatcher falls through to the verifier.
+            return {"_chat_queue": [], "target_section": ""}
         head = queue.pop(0)
         section = head.get("section", "") if isinstance(head, dict) else str(head)
         feedback = head.get("feedback", "") if isinstance(head, dict) else ""
