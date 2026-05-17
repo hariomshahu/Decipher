@@ -152,6 +152,18 @@ def data_extractor_node(state: MelAgentState) -> dict:
         s.pop("_body", None)
         clean_registry.append(s)
 
+    # Emit the source registry up-front so the frontend can resolve every
+    # `kb-N` / `web-N` citation chip from the very first section_complete
+    # event onward (otherwise the Sources drawer reads empty until the very
+    # end of generation when finalize_node fires its own `sources` event).
+    kb_sources = [s for s in clean_registry if s.get("kind") == "kb"]
+    web_sources = [s for s in clean_registry if s.get("kind") == "web"]
+    events.append({
+        "type": "sources",
+        "kb": kb_sources,
+        "web": web_sources,
+    })
+
     return {
         "source_registry": clean_registry,
         "extracted_data": extracted,
